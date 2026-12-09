@@ -14,6 +14,7 @@ data/raw/*
 # Generated artifacts
 assets/*.png
 assets/*.csv
+!assets/fd001_sensor_trends.png
 outputs/
 
 # Environment and secrets

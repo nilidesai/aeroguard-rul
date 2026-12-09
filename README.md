@@ -1,57 +1,146 @@
 # AeroGuard RUL
 
-<div align="justify">
+<div align="justify>
+**Remaining Useful Life Prediction for Turbofan Engines**
 
-**Uncertainty-Aware Predictive Maintenance for Turbofan Engines**
+AeroGuard RUL is an experimental machine learning project using NASA's C-MAPSS turbofan engine degradation dataset to study Remaining Useful Life (RUL) prediction.
 
-AeroGuard RUL is an experimental machine learning engineering project focused on predicting the Remaining Useful Life (RUL) of turbofan engines using NASA's C-MAPSS degradation simulation dataset.
-
-The project investigates how predictive uncertainty and risk-aware maintenance decisions can improve conventional RUL prediction systems.
+The project is currently focused on understanding the dataset, building a validated data-loading pipeline, and exploring sensor measurements. Future work will investigate prediction intervals and their potential use in maintenance planning.
 
 ## Objectives
 
-- Build a reproducible turbofan degradation data pipeline.
-- Engineer sensor-based time-series features.
-- Develop quantile-based RUL prediction models.
-- Apply Conformal Prediction to calibrate uncertainty intervals.
-- Evaluate prediction accuracy and uncertainty quality.
-- Investigate risk-aware maintenance policies.
+- Load and validate the C-MAPSS dataset.
+- Explore sensor measurements across engine operating cycles.
+- Construct RUL targets for model training.
+- Experiment with time-series features and machine learning models.
+- Investigate prediction intervals using quantile regression and Conformal Prediction.
+- Evaluate prediction accuracy and uncertainty.
+- Explore maintenance decision policies.
 
 ## Dataset
 
-NASA C-MAPSS Turbofan Engine Degradation Simulation Data Set.
+**NASA C-MAPSS Turbofan Engine Degradation Simulation Data Set**
 
-The dataset is not included in this repository. Users must obtain it separately and follow the documented instructions to place the extracted files in `data/raw/`.
+The dataset contains engine operating cycles, three operational settings, and 21 sensor measurements.
 
-## Evaluation Metrics
+| Subset | Training engines | Test engines |
+|---|---:|---:|
+| FD001 | 100 | 100 |
+| FD002 | 260 | 259 |
+| FD003 | 100 | 100 |
+| FD004 | 249 | 248 |
+
+The FD004 counts above reflect the actual files in use. The accompanying dataset README reports these two counts in reverse order.
+
+The dataset is not included in this repository. Download it separately and extract the files into:
+
+`data/raw/extracted/`
+
+Expected files include the training and test files and the corresponding RUL label files for FD001–FD004.
+
+## Current Progress
+
+### Data loading and validation
+
+- Implemented a loader for training and test trajectories.
+- Added validation for column count, finite values, engine identifiers, cycle ordering, and duplicate engine-cycle records.
+- Added validation for test RUL labels and their mapping to test engines.
+- Checked all four dataset subsets.
+
+### Exploratory analysis
+
+- Generated a plot of `sensor_9` and `sensor_14` for five FD001 training engines.
+- Began examining how sensor readings change across operating cycles.
+
+### Tests
+
+- Added automated tests for data loading and validation.
+- Current test suite: 17 tests passing.
+
+## Initial Visualization
+
+Sensor measurements across selected FD001 training engines:
+
+![FD001 sensor trajectories](assets/fd001_sensor_trends.png)
+
+This is an initial exploratory plot using five engines. It is not sufficient to establish whether either sensor is useful for RUL prediction.
+
+## Evaluation
+
+Planned evaluation metrics:
 
 - Root Mean Squared Error (RMSE)
-- NASA Asymmetric Scoring Function
-- Prediction Interval Coverage
-- Mean Prediction Interval Width
-- Maintenance decision cost
+- NASA asymmetric scoring function
+- Prediction interval coverage
+- Mean prediction interval width
+
+Maintenance-related evaluation will be defined when the maintenance simulation is implemented.
 
 ## Project Structure
 
 ```text
 aeroguard-rul/
-├── data/
-├── src/
-├── tests/
-├── scripts/
 ├── assets/
+├── data/
+│   └── raw/
+├── scripts/
+│   ├── plot_sensor_trends.py
+│   └── validate_dataset.py
+├── src/
+│   ├── __init__.py
+│   └── data_loader.py
+├── tests/
+│   └── test_data_loader.py
 ├── requirements.txt
-├── README.md
-└── .gitignore
+└── README.md
 ```
 
-## Project Status
+## Setup
 
-Early development — repository foundation.
+Python 3.12 is used for development.
 
-## Reproducibility
+Create and activate a virtual environment:
 
-Data processing, model training, and evaluation will be implemented as modular, testable components.
+```powershell
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+```
+
+Install dependencies:
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+Place the extracted dataset files in `data/raw/extracted/`.
+
+Run tests:
+
+```powershell
+python -m pytest -v
+```
+
+Validate the dataset:
+
+```powershell
+python .\scripts\validate_dataset.py
+```
+
+Generate the sensor plot:
+
+```powershell
+python .\scripts\plot_sensor_trends.py
+```
+
+## Planned Work
+
+- RUL target construction
+- Time-series feature engineering
+- Baseline RUL model
+- Quantile regression
+- Conformal prediction intervals
+- Maintenance policy experiments
+- Model evaluation
 
 ## License
 
