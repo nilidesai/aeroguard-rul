@@ -1,0 +1,81 @@
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import pandas as pd
+
+from src.data_loader import load_train_data
+from src.sensor_screening import screen_sensors
+from src.target_engineering import add_rul_targets
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = PROJECT_ROOT / "data" / "raw" / "extracted"
+ASSETS_DIR = PROJECT_ROOT / "assets"
+
+# Single-operating-condition subsets only. FD002 and FD004 need
+# per-condition normalization first, so raw screening would mislead.
+SUBSETS = ["FD001", "FD003"]
+RUL_CAP = 125
+TOP_N = 5
+
+
+def main():
+    results = {}
+
+    for subset in SUBSETS:
+        train_df = load_train_data(DATA_DIR, subset)
+        train_df = add_rul_targets(train_df, cap=RUL_CAP)
+
+        screening = screen_sensors(train_df)
+        results[subset] = screening
+
+        csv_path = ASSETS_DIR / f"sensor_screening_{subset}.csv"
+        ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+        screening.to_csv(csv_path, index=False)
+
+        constant = screening.loc[screening["is_constant"], "sensor"]
+        top = (
+            screening[~screening["is_constant"]]
+            .sort_values("abs_engine_trend", ascending=False)
+            .head(TOP_N)
+        )
+
+        print(f"\n{subset}")
+        print(f"  Constant sensors ({len(constant)}): {', '.join(constant)}")
+        print(f"  Top {TOP_N} sensors by within-engine trend:")
+        print(
+            top[["sensor", "engine_trend", "rul_spearman"]]
+            .to_string(index=False)
+        )
+        print(f"  Saved: {csv_path}")
+
+    fig, axes = plt.subplots(
+        nrows=len(SUBSETS), ncols=1, figsize=(11, 8), sharex=True
+    )
+
+    for ax, subset in zip(axes, SUBSETS):
+        screening = results[subset].copy()
+        screening["plot_value"] = screening["abs_engine_trend"].fillna(0.0)
+        colors = [
+            "lightgray" if is_const else "tab:blue"
+            for is_const in screening["is_constant"]
+        ]
+        ax.bar(screening["sensor"], screening["plot_value"], color=colors)
+        ax.set_title(f"{subset}: sensor trend strength (gray = constant)")
+        ax.set_ylabel("|mean Spearman vs cycle|")
+        ax.set_ylim(0, 1)
+        ax.grid(True, axis="y", alpha=0.3)
+        ax.tick_params(axis="x", rotation=60)
+
+    fig.suptitle("Within-engine monotonic trend of each sensor")
+    fig.tight_layout()
+
+    chart_path = ASSETS_DIR / "sensor_screening.png"
+    fig.savefig(chart_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+    print(f"\nChart saved to: {chart_path}")
+
+
+if __name__ == "__main__":
+    main()
