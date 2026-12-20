@@ -1,6 +1,8 @@
 # AeroGuard RUL
- 
+[![tests](https://github.com/nilidesai/aeroguard-rul/actions/workflows/ci.yml/badge.svg)](https://github.com/nilidesai/aeroguard-rul/actions/workflows/ci.yml)
+
 <div align="justify"> 
+
 **Predicting when a turbofan engine will fail, and how sure we can be about it.**
  
 AeroGuard RUL is a machine learning project on NASA's C-MAPSS turbofan degradation data. The goal is to predict an engine's Remaining Useful Life (RUL) and attach calibrated uncertainty to each prediction, so that maintenance decisions can be based on risk rather than a single number.
