@@ -7,7 +7,7 @@
  
 AeroGuard RUL is a machine learning project on NASA's C-MAPSS turbofan degradation data. The goal is to predict an engine's Remaining Useful Life (RUL) and attach calibrated uncertainty to each prediction, so that maintenance decisions can be based on risk rather than a single number.
  
-> **Status: early stage.** The data pipeline, validation and target analysis are done and tested. Modeling and uncertainty estimation are next (see the [Roadmap](#roadmap)). No model results are claimed yet.
+> **Status: early stage.** The data pipeline, validation, target analysis and sensor screening are done and tested. Modeling and uncertainty estimation are next (see the [Roadmap](#roadmap)). No model results are claimed yet.
  
 ## Why this project
  
@@ -18,7 +18,8 @@ A point estimate such as "this engine has 40 cycles left" is hard to act on. Mai
 - **Validated data loader** for all four C-MAPSS subsets (FD001-FD004). Checks column count, finite values, engine IDs, cycle ordering, duplicate engine-cycle rows, and the mapping from test engines to RUL labels.
 - **RUL target construction** with both uncapped and capped (default 125 cycles) targets.
 - **Target analysis** of RUL distributions and the impact of capping, across all subsets.
-- **35 automated tests**, none of which need the dataset.
+- **Sensor screening** for the single-condition subsets (FD001, FD003): constant-sensor detection and within-engine trend strength.
+- **41 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
  
 ## Findings so far
  
@@ -50,8 +51,26 @@ Every engine in every subset is affected, and nearly half of the FD003/FD004 row
  
 ![FD001 sensor trajectories](assets/fd001_sensor_trends.png)
  
-This plot covers five engines and two sensors. It is only a first look and does not establish which sensors are useful. Systematic sensor screening is on the roadmap.
+This plot covers five engines and two sensors. It is only a first look and does not establish which sensors are useful. See the sensor screening results below.
  
+### 4. Sensor screening on the single-condition subsets
+
+For FD001 and FD003, every sensor was checked for variability and for its within-engine trend (the average Spearman correlation between the sensor and the cycle number, taken per engine).
+
+| Subset | Constant sensors | Strongest trends (sign shows direction) |
+|---|---|---|
+| FD001 | 6: sensors 1, 5, 10, 16, 18, 19 | 11 (+0.81), 12 (-0.78), 4 (+0.77), 7 (-0.75), 15 (+0.71) |
+| FD003 | 5: sensors 1, 5, 16, 18, 19 | 11 (+0.78), 8 (+0.77), 13 (+0.77), 4 (+0.74), 10 (+0.70) |
+
+![Sensor trend strength](assets/sensor_screening.png)
+
+- Sensors 1, 5, 16, 18 and 19 are constant in both subsets and carry no information. Sensor 10 is constant in FD001 but varies in FD003, so a feature list chosen on one subset does not transfer cleanly to another.
+- Sensors 11 and 4 are among the strongest trends in both subsets.
+- A strong trend does not by itself make a sensor a good predictor. This is a screening step, and the baseline model will test which sensors actually help.
+- FD002 and FD004 are not screened yet, because their six operating conditions need to be normalized first.
+
+Full per-sensor results are in `assets/sensor_screening_FD001.csv` and `assets/sensor_screening_FD003.csv`.
+
 ## Dataset
  
 **NASA C-MAPSS Turbofan Engine Degradation Simulation** (Saxena, Goebel, Simon and Eklund, "Damage Propagation Modeling for Aircraft Engine Run-to-Failure Simulation", PHM 2008), available from NASA's Prognostics Center of Excellence data repository.
@@ -74,7 +93,8 @@ The data is not included in this repository. Download it and extract the files i
 - [x] Data loading and validation
 - [x] RUL target construction (uncapped and capped)
 - [x] Target distribution and cap-impact analysis
-- [ ] Sensor screening and per-operating-condition normalization (FD002/FD004)
+- [x] Sensor screening on single-condition subsets (FD001, FD003)
+- [ ] Per-operating-condition normalization and sensor screening for FD002/FD004
 - [ ] Time-series feature engineering
 - [ ] Baseline RUL model, with an engine-wise train/validation split to avoid leakage
 - [ ] Quantile regression intervals
@@ -87,18 +107,21 @@ The data is not included in this repository. Download it and extract the files i
  
 ```text
 aeroguard-rul/
+├── .github/workflows/         # CI: runs the tests on every push
 ├── assets/                    # Generated plots and summary tables
 ├── data/raw/                  # Dataset goes here (not tracked)
 ├── scripts/
 │   ├── validate_dataset.py
 │   ├── plot_sensor_trends.py
 │   ├── analyze_rul_distribution.py
-│   └── analyze_rul_cap_impact.py
+│   ├── analyze_rul_cap_impact.py
+│   └── screen_sensors.py
 ├── src/
 │   ├── data_loader.py         # Loading and validation
 │   ├── target_engineering.py  # RUL target construction
 │   ├── rul_analysis.py        # RUL distribution statistics
-│   └── cap_analysis.py        # Cap impact statistics
+│   ├── cap_analysis.py        # Cap impact statistics
+│   └── sensor_screening.py    # Sensor variability and trend screening
 ├── tests/
 ├── pyproject.toml
 ├── requirements.txt
@@ -123,6 +146,7 @@ python scripts/validate_dataset.py
 python scripts/analyze_rul_distribution.py
 python scripts/analyze_rul_cap_impact.py
 python scripts/plot_sensor_trends.py
+python scripts/screen_sensors.py
 ```
  
 ## License
@@ -130,4 +154,3 @@ python scripts/plot_sensor_trends.py
 To be added.
 
 </div>
- 
