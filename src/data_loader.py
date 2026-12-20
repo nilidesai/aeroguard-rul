@@ -1,4 +1,3 @@
-
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +14,14 @@ COLUMN_NAMES = [
 ]
 
 SUBSETS = {"FD001", "FD002", "FD003", "FD004"}
+
+
+def _validate_subset(subset: str) -> None:
+    if subset not in SUBSETS:
+        raise ValueError(
+            f"Unsupported subset {subset!r}. "
+            f"Choose one of {sorted(SUBSETS)}."
+        )
 
 
 def _read_data_file(path: Path) -> pd.DataFrame:
@@ -95,7 +102,7 @@ def load_test_data(data_dir: str | Path, subset: str) -> pd.DataFrame:
 def load_test_rul(
     data_dir: str | Path,
     subset: str,
-    test_engine_ids: list[int] | None = None,
+    test_engine_ids: list[int],
 ) -> pd.DataFrame:
     """Load final-cycle RUL labels and associate them with test engines."""
     _validate_subset(subset)
@@ -126,9 +133,6 @@ def load_test_rul(
     if not np.equal(rul_values, np.floor(rul_values)).all():
         raise ValueError("RUL values must be integers.")
 
-    if test_engine_ids is None:
-        raise ValueError("Test engine IDs are required to map RUL labels.")
-
     if not test_engine_ids:
         raise ValueError("At least one test engine ID is required.")
 
@@ -153,7 +157,7 @@ def load_test_rul(
     return pd.DataFrame(
         {
             "unit_number": engine_ids,
-            "RUL": rul_values.to_numpy(dtype=float),
+            "RUL": rul_values.to_numpy(dtype=int),
         }
     )
 
@@ -170,11 +174,3 @@ def load_subset(
     rul_df = load_test_rul(data_dir, subset, test_engine_ids)
 
     return train_df, test_df, rul_df
-
-
-def _validate_subset(subset: str) -> None:
-    if subset not in SUBSETS:
-        raise ValueError(
-            f"Unsupported subset {subset!r}. "
-            f"Choose one of {sorted(SUBSETS)}."
-        )

@@ -1,4 +1,3 @@
-
 import pytest
 
 from src.data_loader import load_test_rul, load_train_data
@@ -61,7 +60,8 @@ def test_load_test_rul_maps_labels_to_sorted_engine_ids(tmp_path):
     result = load_test_rul(tmp_path, "FD001", [2, 1])
 
     assert result["unit_number"].tolist() == [1, 2]
-    assert result["RUL"].tolist() == [10.0, 20.0]
+    assert result["RUL"].tolist() == [10, 20]
+    assert result["RUL"].dtype.kind == "i"
 
 
 def test_negative_rul_raises_error(tmp_path):
