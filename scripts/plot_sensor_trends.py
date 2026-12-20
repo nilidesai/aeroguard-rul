@@ -1,11 +1,8 @@
-
 from pathlib import Path
-import sys
 
 import matplotlib.pyplot as plt
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.data_loader import load_train_data
 

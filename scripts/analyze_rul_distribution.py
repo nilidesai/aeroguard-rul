@@ -1,12 +1,10 @@
 from pathlib import Path
-import sys
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.data_loader import load_train_data, SUBSETS
 from src.target_engineering import add_rul_targets

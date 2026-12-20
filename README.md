@@ -98,6 +98,7 @@ aeroguard-rul/
 │   ├── rul_analysis.py        # RUL distribution statistics
 │   └── cap_analysis.py        # Cap impact statistics
 ├── tests/
+├── pyproject.toml
 ├── requirements.txt
 └── README.md
 ```
@@ -109,7 +110,7 @@ Requires Python 3.12.
 ```bash
 python -m venv venv
 source venv/bin/activate        # Windows PowerShell: .\venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt   # installs the project in editable mode
 python -m pytest -v
 ```
  
