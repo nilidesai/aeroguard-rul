@@ -11,10 +11,7 @@ venv/
 data/raw/*
 !data/raw/.gitkeep
 
-# Generated artifacts
-assets/*.png
-assets/*.csv
-!assets/fd001_sensor_trends.png
+# Scratch output (committed result tables and plots live in assets/)
 outputs/
 
 # Environment and secrets
