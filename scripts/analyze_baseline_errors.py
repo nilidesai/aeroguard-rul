@@ -10,7 +10,7 @@ import pandas as pd
 
 from src.baseline import collect_test_predictions, prepare_data
 from src.data_loader import SUBSETS, load_subset
-from src.error_analysis import summarize_errors_by_model
+from src.error_analysis import summarize_errors_by_model, top_penalty_engines
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +35,10 @@ def parse_args():
     )
     parser.add_argument("--cap", type=int, default=125)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--top", type=int, default=5,
+        help="Engines listed per model in the worst-engine table.",
+    )
     return parser.parse_args()
 
 
@@ -92,18 +96,26 @@ def main():
     summary = summarize_errors_by_model(predictions)
     summary.insert(0, "subset", args.subset)
 
+    worst = top_penalty_engines(predictions, top_n=args.top)
+    worst.insert(0, "subset", args.subset)
+
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
     csv_path = ASSETS_DIR / f"baseline_error_analysis_{args.subset}.csv"
     png_path = ASSETS_DIR / f"baseline_error_analysis_{args.subset}.png"
+    worst_path = ASSETS_DIR / f"baseline_worst_engines_{args.subset}.csv"
 
     summary.to_csv(csv_path, index=False)
+    worst.to_csv(worst_path, index=False)
     plot_errors(predictions, args.subset, args.cap, png_path)
 
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", None)
     print(f"\n{args.subset}: test error direction (positive = late)\n")
     print(summary.to_string(index=False, float_format=lambda v: f"{v:.2f}"))
+    print(f"\n{args.subset}: engines with the largest NASA penalty (raw truth)\n")
+    print(worst.to_string(index=False, float_format=lambda v: f"{v:.2f}"))
     print(f"\nSaved table to: {csv_path}")
+    print(f"Saved worst engines to: {worst_path}")
     print(f"Saved chart to: {png_path}")
 
 

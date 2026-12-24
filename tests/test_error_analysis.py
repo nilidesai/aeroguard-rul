@@ -114,3 +114,71 @@ def test_summary_by_model_empty_raises_error():
 
     with pytest.raises(ValueError, match="cannot be empty"):
         summarize_errors_by_model(make_predictions().iloc[0:0])
+
+
+def make_engine_predictions():
+    import pandas as pd
+
+    return pd.DataFrame(
+        {
+            "model": ["a"] * 3 + ["b"] * 3,
+            "unit_number": [1, 2, 3, 1, 2, 3],
+            "true_rul": [50, 50, 50, 50, 50, 50],
+            "predicted_rul": [80, 50, 40, 55, 55, 55],
+        }
+    )
+
+
+def test_top_penalty_engines_ranks_by_penalty():
+    from src.error_analysis import top_penalty_engines
+
+    result = top_penalty_engines(make_engine_predictions(), top_n=2)
+    a = result[result["model"] == "a"]
+
+    assert list(a["unit_number"]) == [1, 3]
+    assert list(a["rank"]) == [1, 2]
+    assert a["error"].iloc[0] == pytest.approx(30.0)
+    assert a["penalty"].iloc[0] == pytest.approx(math.exp(3.0) - 1)
+
+
+def test_top_penalty_engines_shares_sum_to_one_with_all_engines():
+    from src.error_analysis import top_penalty_engines
+
+    result = top_penalty_engines(make_engine_predictions(), top_n=3)
+
+    for _, group in result.groupby("model"):
+        assert group["share_of_score"].sum() == pytest.approx(1.0)
+        assert group["cumulative_share"].iloc[-1] == pytest.approx(1.0)
+
+
+def test_top_penalty_engines_handles_a_perfect_model():
+    import pandas as pd
+
+    from src.error_analysis import top_penalty_engines
+
+    perfect = pd.DataFrame(
+        {
+            "model": ["a", "a"],
+            "unit_number": [1, 2],
+            "true_rul": [10, 20],
+            "predicted_rul": [10, 20],
+        }
+    )
+    result = top_penalty_engines(perfect, top_n=2)
+
+    assert (result["share_of_score"] == 0).all()
+
+
+def test_top_penalty_engines_validates_input():
+    import pandas as pd
+
+    from src.error_analysis import top_penalty_engines
+
+    with pytest.raises(ValueError, match="Missing required columns"):
+        top_penalty_engines(pd.DataFrame({"model": ["a"]}))
+
+    with pytest.raises(ValueError, match="at least 1"):
+        top_penalty_engines(make_engine_predictions(), top_n=0)
+
+    with pytest.raises(ValueError, match="cannot be empty"):
+        top_penalty_engines(make_engine_predictions().iloc[0:0])
