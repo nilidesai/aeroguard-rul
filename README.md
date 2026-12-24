@@ -21,7 +21,8 @@ A point estimate such as "this engine has 40 cycles left" is hard to act on. Mai
 - **Per-operating-condition normalization** for the multi-condition subsets (FD002, FD004), fit on training data only.
 - **Sensor screening** for all four subsets: constant-sensor detection and within-engine trend strength.
 - **Baseline models on FD001**: a predict-the-average floor, ridge regression and gradient boosting, scored with RMSE and the NASA score on held-out training engines and on the official test set.
-- **105 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
+- **Error-direction analysis** of the baselines: how often and by how much each model predicts late, and which test engines drive the NASA score.
+- **124 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
  
 ## Findings so far
  
@@ -90,10 +91,31 @@ Three simple models were fit on 80 training engines and scored on 20 held-out en
 | Gradient boosting | 17.99 | 17.94 | 18.83 | 1,480 |
 
 - Both real models cut the error by more than half compared with predicting the average.
-- Gradient boosting has the lower RMSE, but ridge has the lower NASA score. The score punishes late predictions most, so which model is better depends on how costly a late call is. The direction of the errors has not been analyzed yet.
+- Gradient boosting has the lower RMSE, but ridge has the lower NASA score. Section 6 looks at why.
 - Validation and test RMSE are close for each model, which suggests the split is not flattering the results. This is one split and one seed, so small gaps should not be over-read.
 - Test labels are scored two ways because the models predict a capped RUL while NASA publishes uncapped labels. Full numbers are in `assets/baseline_results_FD001.csv`.
 - Not done yet: history-based features, tuning, FD002 to FD004, and any comparison with published results.
+
+### 6. Why the two metrics disagree
+
+The first guess was that boosting makes more or larger late predictions. The data does not support that. Errors below are predicted minus true RUL, so positive means late, and are scored against raw labels on the 100 test engines.
+
+| | Ridge | Gradient boosting |
+|---|---:|---:|
+| Engines predicted late | 57% | 56% |
+| Mean late error (cycles) | 18.3 | 14.8 |
+| Mean early error (cycles) | -16.3 | -12.0 |
+| Largest late error (cycles) | 60.4 | 61.1 |
+| Share of NASA score from late predictions | 83% | 91% |
+
+Boosting is late about as often as ridge and is more accurate on average, so the difference comes from a few engines. The NASA penalty grows exponentially with late error, so three engines account for 70% of boosting's score (about 1,040 of 1,480), against 48% of ridge's (about 620 of 1,281).
+
+- Engine 41 is the worst case for both models: true RUL 18, predicted about 79 by each.
+- Boosting also predicts about 120 for engines 79 and 27, which have true RUL of 63 and 66. Ridge is off by about 36 cycles on engine 27 and does not appear in its top eight for engine 79.
+- Setting each model's three worst engines aside, boosting's remaining score is roughly 440 and ridge's roughly 660. These are approximate, worked from rounded figures.
+- Both models lean late on average (+3.4 for ridge, +3.0 for boosting), which is the costly direction in maintenance.
+
+This is one split, one seed and one test set, and two engines decide the gap, so it does not show that either model is better. Likely reasons, not yet tested: single-cycle inputs give no view of an engine's history, so mid-life engines can look healthy. History-based features are the next step. Tables are in `assets/baseline_error_analysis_FD001.csv` and `assets/baseline_worst_engines_FD001.csv`.
 
 ## Dataset
  
@@ -118,6 +140,7 @@ The data is not included in this repository. Download it and extract the files i
 - [x] RUL target construction (uncapped and capped)
 - [x] Target distribution and cap-impact analysis
 - [x] Per-operating-condition normalization and sensor screening for all four subsets
+- [x] Error-direction analysis of the baselines
 - [ ] Time-series feature engineering
 - [x] Baseline RUL models on FD001, with an engine-wise train/validation split to avoid leakage
 - [ ] Baselines on FD002 to FD004 (the per-condition scaler is already built)
@@ -140,7 +163,8 @@ aeroguard-rul/
 │   ├── analyze_rul_distribution.py
 │   ├── analyze_rul_cap_impact.py
 │   ├── screen_sensors.py
-│   └── train_baseline.py
+│   ├── train_baseline.py
+│   └── analyze_baseline_errors.py
 ├── src/
 │   ├── data_loader.py         # Loading and validation
 │   ├── target_engineering.py  # RUL target construction
@@ -151,6 +175,7 @@ aeroguard-rul/
 │   ├── features.py            # Feature selection, last-cycle test rows
 │   ├── splits.py              # Engine-wise train/validation split
 │   ├── metrics.py             # RMSE and NASA score
+│   ├── error_analysis.py      # Error direction and worst-engine analysis
 │   └── baseline.py            # Baseline models and evaluation
 ├── tests/
 ├── pyproject.toml
@@ -178,6 +203,7 @@ python scripts/analyze_rul_cap_impact.py
 python scripts/plot_sensor_trends.py
 python scripts/screen_sensors.py
 python scripts/train_baseline.py              # add --subset FD002 etc.
+python scripts/analyze_baseline_errors.py
 ```
  
 ## License
