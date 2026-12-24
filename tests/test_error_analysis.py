@@ -65,3 +65,52 @@ def test_invalid_input_raises_error():
 
     with pytest.raises(ValueError, match="cannot be empty"):
         summarize_errors([], [])
+
+def make_predictions():
+    import pandas as pd
+
+    return pd.DataFrame(
+        {
+            "model": ["a", "a", "b", "b"],
+            "true_rul": [150, 50, 150, 50],
+            "true_rul_capped": [125, 50, 125, 50],
+            "predicted_rul": [125, 60, 100, 40],
+        }
+    )
+
+
+def test_summary_by_model_has_a_row_per_model_and_truth():
+    from src.error_analysis import summarize_errors_by_model
+
+    result = summarize_errors_by_model(make_predictions())
+
+    assert len(result) == 4
+    assert set(result["model"]) == {"a", "b"}
+    assert set(result["truth"]) == {"capped", "raw"}
+
+
+def test_summary_by_model_values():
+    from src.error_analysis import summarize_errors_by_model
+
+    result = summarize_errors_by_model(make_predictions())
+    row = result[(result["model"] == "a") & (result["truth"] == "capped")]
+
+    # Errors for model a against capped truth are 0 and +10.
+    assert row["mean_error"].iloc[0] == pytest.approx(5.0)
+    assert row["late_fraction"].iloc[0] == pytest.approx(0.5)
+
+
+def test_summary_by_model_missing_columns_raise_error():
+    import pandas as pd
+
+    from src.error_analysis import summarize_errors_by_model
+
+    with pytest.raises(ValueError, match="Missing required columns"):
+        summarize_errors_by_model(pd.DataFrame({"model": ["a"]}))
+
+
+def test_summary_by_model_empty_raises_error():
+    from src.error_analysis import summarize_errors_by_model
+
+    with pytest.raises(ValueError, match="cannot be empty"):
+        summarize_errors_by_model(make_predictions().iloc[0:0])

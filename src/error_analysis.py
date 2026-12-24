@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 
 from src.metrics import nasa_penalties, validate_pair
 
@@ -35,3 +36,32 @@ def summarize_errors(y_true, y_pred) -> dict:
             float(late_penalty / total_penalty) if total_penalty > 0 else 0.0
         ),
     }
+
+def summarize_errors_by_model(predictions: pd.DataFrame) -> pd.DataFrame:
+    """Summarize errors for each model against capped and raw truth.
+
+    Expects the columns model, true_rul, true_rul_capped, predicted_rul,
+    as produced by collect_test_predictions.
+    """
+    required = {"model", "true_rul", "true_rul_capped", "predicted_rul"}
+    missing = required - set(predictions.columns)
+
+    if missing:
+        raise ValueError(f"Missing required columns: {sorted(missing)}")
+
+    if predictions.empty:
+        raise ValueError("Predictions cannot be empty.")
+
+    rows = []
+
+    for model, group in predictions.groupby("model", sort=False):
+        for truth_name, truth_column in (
+            ("capped", "true_rul_capped"),
+            ("raw", "true_rul"),
+        ):
+            summary = summarize_errors(
+                group[truth_column], group["predicted_rul"]
+            )
+            rows.append({"model": model, "truth": truth_name} | summary)
+
+    return pd.DataFrame(rows)

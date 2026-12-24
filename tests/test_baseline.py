@@ -124,3 +124,41 @@ def test_score_predictions_known_values():
     assert result["nasa_score_sum"] == pytest.approx(2 * (np.e - 1))
     assert result["nasa_score_mean"] == pytest.approx(np.e - 1)
     assert result["rmse"] == pytest.approx(np.sqrt((100 + 169) / 2))
+
+def test_collect_test_predictions_has_a_row_per_model_and_engine():
+    from src.baseline import collect_test_predictions
+
+    data = make_prepared()
+    result = collect_test_predictions(data)
+
+    assert len(result) == 3 * len(data.test_last)
+    assert set(result.columns) == {
+        "model", "unit_number", "true_rul", "true_rul_capped",
+        "predicted_rul",
+    }
+
+
+def test_collected_predictions_are_clipped_to_the_valid_range():
+    from src.baseline import collect_test_predictions
+
+    result = collect_test_predictions(make_prepared(), cap=125)
+
+    assert result["predicted_rul"].between(0, 125).all()
+
+
+def test_collected_predictions_match_the_evaluation_table():
+    from src.baseline import collect_test_predictions
+    from src.metrics import rmse
+
+    data = make_prepared()
+    table = evaluate_baselines(data)
+    collected = collect_test_predictions(data)
+
+    for name, group in collected.groupby("model"):
+        expected = table[
+            (table["model"] == name) & (table["split"] == "test_capped_truth")
+        ]["rmse"].iloc[0]
+
+        assert rmse(
+            group["true_rul_capped"], group["predicted_rul"]
+        ) == pytest.approx(expected)

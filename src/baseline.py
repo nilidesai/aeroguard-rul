@@ -90,6 +90,61 @@ def score_predictions(y_true, y_pred) -> dict:
     }
 
 
+def fit_predict_baselines(
+    data: PreparedData,
+    cap: int = 125,
+    seed: int = 42,
+) -> dict:
+    """Fit each baseline and return its clipped predictions.
+
+    Returns {model name: {"validation": array, "test": array}}.
+    Predictions are clipped to 0 and the cap, because negative RUL is
+    impossible and the models were trained on capped targets.
+    """
+    x_train = data.train[data.features]
+    y_train = data.train["RUL_capped"]
+
+    predictions = {}
+
+    for name, model in make_baseline_models(seed).items():
+        model.fit(x_train, y_train)
+
+        predictions[name] = {
+            "validation": np.clip(
+                model.predict(data.validation[data.features]), 0, cap
+            ),
+            "test": np.clip(
+                model.predict(data.test_last[data.features]), 0, cap
+            ),
+        }
+
+    return predictions
+
+
+def collect_test_predictions(
+    data: PreparedData,
+    cap: int = 125,
+    seed: int = 42,
+) -> pd.DataFrame:
+    """One row per model and test engine, with truth and prediction."""
+    predictions = fit_predict_baselines(data, cap=cap, seed=seed)
+
+    frames = [
+        pd.DataFrame(
+            {
+                "model": name,
+                "unit_number": data.test_last["unit_number"].to_numpy(),
+                "true_rul": data.test_last["RUL"].to_numpy(),
+                "true_rul_capped": data.test_last["RUL_capped"].to_numpy(),
+                "predicted_rul": preds["test"],
+            }
+        )
+        for name, preds in predictions.items()
+    ]
+
+    return pd.concat(frames, ignore_index=True)
+
+
 def evaluate_baselines(
     data: PreparedData,
     cap: int = 125,
@@ -105,30 +160,15 @@ def evaluate_baselines(
       - test_raw_truth: the same predictions against the unclipped true
         RUL, which is how the official labels are given.
     """
-    x_train = data.train[data.features]
-    y_train = data.train["RUL_capped"]
+    predictions = fit_predict_baselines(data, cap=cap, seed=seed)
 
     rows = []
 
-    for name, model in make_baseline_models(seed).items():
-        model.fit(x_train, y_train)
-
-        def predict(frame):
-            return np.clip(model.predict(frame[data.features]), 0, cap)
-
+    for name, preds in predictions.items():
         evaluations = {
-            "validation": (
-                data.validation["RUL_capped"],
-                predict(data.validation),
-            ),
-            "test_capped_truth": (
-                data.test_last["RUL_capped"],
-                predict(data.test_last),
-            ),
-            "test_raw_truth": (
-                data.test_last["RUL"],
-                predict(data.test_last),
-            ),
+            "validation": (data.validation["RUL_capped"], preds["validation"]),
+            "test_capped_truth": (data.test_last["RUL_capped"], preds["test"]),
+            "test_raw_truth": (data.test_last["RUL"], preds["test"]),
         }
 
         for split, (truth, prediction) in evaluations.items():
