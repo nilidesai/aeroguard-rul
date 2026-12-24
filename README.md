@@ -7,7 +7,7 @@
  
 AeroGuard RUL is a machine learning project on NASA's C-MAPSS turbofan degradation data. The goal is to predict an engine's Remaining Useful Life (RUL) and attach calibrated uncertainty to each prediction, so that maintenance decisions can be based on risk rather than a single number.
  
-> **Status: early stage.** The data pipeline, validation, target analysis, operating-condition normalization and sensor screening are done and tested. Modeling and uncertainty estimation are next (see the [Roadmap](#roadmap)). No model results are claimed yet.
+> **Status: early stage.** The data pipeline, validation, target analysis, operating-condition normalization and sensor screening are done and tested. First baseline models are scored on FD001 (see [Findings](#5-first-baseline-results-on-fd001)). Stronger models and uncertainty estimation are next (see the [Roadmap](#roadmap)).
  
 ## Why this project
  
@@ -20,7 +20,8 @@ A point estimate such as "this engine has 40 cycles left" is hard to act on. Mai
 - **Target analysis** of RUL distributions and the impact of capping, across all subsets.
 - **Per-operating-condition normalization** for the multi-condition subsets (FD002, FD004), fit on training data only.
 - **Sensor screening** for all four subsets: constant-sensor detection and within-engine trend strength.
-- **50 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
+- **Baseline models on FD001**: a predict-the-average floor, ridge regression and gradient boosting, scored with RMSE and the NASA score on held-out training engines and on the official test set.
+- **105 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
  
 ## Findings so far
  
@@ -78,6 +79,22 @@ FD002 and FD004 mix six operating conditions, which change raw sensor values far
 
 Full per-sensor results are in `assets/sensor_screening_FD00*.csv`.
 
+### 5. First baseline results on FD001
+
+Three simple models were fit on 80 training engines and scored on 20 held-out engines (split by engine, seed 42) and on the official test set, which is each of the 100 test engines at its last recorded cycle. Inputs are the 15 sensors that vary in FD001. The target is RUL capped at 125, and predictions are clipped to the range 0 to 125. The models see only the current cycle's readings, with no history.
+
+| Model | Validation RMSE | Test RMSE (clipped labels) | Test RMSE (raw labels) | Test NASA score (raw labels) |
+|---|---:|---:|---:|---:|
+| Predict the average | 41.59 | 41.86 | 43.00 | 32,772 |
+| Ridge regression | 20.89 | 20.55 | 21.66 | 1,281 |
+| Gradient boosting | 17.99 | 17.94 | 18.83 | 1,480 |
+
+- Both real models cut the error by more than half compared with predicting the average.
+- Gradient boosting has the lower RMSE, but ridge has the lower NASA score. The score punishes late predictions most, so which model is better depends on how costly a late call is. The direction of the errors has not been analyzed yet.
+- Validation and test RMSE are close for each model, which suggests the split is not flattering the results. This is one split and one seed, so small gaps should not be over-read.
+- Test labels are scored two ways because the models predict a capped RUL while NASA publishes uncapped labels. Full numbers are in `assets/baseline_results_FD001.csv`.
+- Not done yet: history-based features, tuning, FD002 to FD004, and any comparison with published results.
+
 ## Dataset
  
 **NASA C-MAPSS Turbofan Engine Degradation Simulation** (Saxena, Goebel, Simon and Eklund, "Damage Propagation Modeling for Aircraft Engine Run-to-Failure Simulation", PHM 2008), available from NASA's Prognostics Center of Excellence data repository.
@@ -102,7 +119,8 @@ The data is not included in this repository. Download it and extract the files i
 - [x] Target distribution and cap-impact analysis
 - [x] Per-operating-condition normalization and sensor screening for all four subsets
 - [ ] Time-series feature engineering
-- [ ] Baseline RUL model, with an engine-wise train/validation split to avoid leakage
+- [x] Baseline RUL models on FD001, with an engine-wise train/validation split to avoid leakage
+- [ ] Baselines on FD002 to FD004 (the per-condition scaler is already built)
 - [ ] Quantile regression intervals
 - [ ] Conformal prediction intervals
 - [ ] Maintenance policy simulation
@@ -121,14 +139,19 @@ aeroguard-rul/
 │   ├── plot_sensor_trends.py
 │   ├── analyze_rul_distribution.py
 │   ├── analyze_rul_cap_impact.py
-│   └── screen_sensors.py
+│   ├── screen_sensors.py
+│   └── train_baseline.py
 ├── src/
 │   ├── data_loader.py         # Loading and validation
 │   ├── target_engineering.py  # RUL target construction
 │   ├── rul_analysis.py        # RUL distribution statistics
 │   ├── cap_analysis.py        # Cap impact statistics
 │   ├── operating_conditions.py # Operating-condition labels and scaler
-│   └── sensor_screening.py    # Sensor variability and trend screening
+│   ├── sensor_screening.py    # Sensor variability and trend screening
+│   ├── features.py            # Feature selection, last-cycle test rows
+│   ├── splits.py              # Engine-wise train/validation split
+│   ├── metrics.py             # RMSE and NASA score
+│   └── baseline.py            # Baseline models and evaluation
 ├── tests/
 ├── pyproject.toml
 ├── requirements.txt
@@ -154,6 +177,7 @@ python scripts/analyze_rul_distribution.py
 python scripts/analyze_rul_cap_impact.py
 python scripts/plot_sensor_trends.py
 python scripts/screen_sensors.py
+python scripts/train_baseline.py              # add --subset FD002 etc.
 ```
  
 ## License
