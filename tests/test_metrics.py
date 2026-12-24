@@ -56,3 +56,13 @@ def test_non_finite_values_raise_error():
 def test_two_dimensional_input_raises_error():
     with pytest.raises(ValueError, match="one-dimensional"):
         rmse([[1, 2]], [[1, 2]])
+
+def test_nasa_penalties_are_per_engine_and_sum_to_the_score():
+    from src.metrics import nasa_penalties
+
+    penalties = nasa_penalties([50, 50], [60, 37])
+
+    assert penalties.shape == (2,)
+    assert penalties[0] == pytest.approx(math.e - 1)
+    assert penalties[1] == pytest.approx(math.e - 1)
+    assert penalties.sum() == pytest.approx(nasa_score([50, 50], [60, 37]))

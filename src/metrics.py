@@ -1,7 +1,7 @@
 import numpy as np
 
 
-def _validate_pair(y_true, y_pred) -> tuple[np.ndarray, np.ndarray]:
+def validate_pair(y_true, y_pred) -> tuple[np.ndarray, np.ndarray]:
     true = np.asarray(y_true, dtype=float)
     pred = np.asarray(y_pred, dtype=float)
 
@@ -25,25 +25,28 @@ def _validate_pair(y_true, y_pred) -> tuple[np.ndarray, np.ndarray]:
 
 def rmse(y_true, y_pred) -> float:
     """Root mean squared error, in cycles."""
-    true, pred = _validate_pair(y_true, y_pred)
+    true, pred = validate_pair(y_true, y_pred)
 
     return float(np.sqrt(np.mean((pred - true) ** 2)))
+
+
+def nasa_penalties(y_true, y_pred) -> np.ndarray:
+    """Per-engine NASA penalty: exp(-d / 13) - 1 if early, exp(d / 10) - 1 if late.
+
+    With d = predicted RUL - true RUL. Late predictions (d >= 0) are
+    penalized more heavily because they risk running an engine past
+    failure. The NASA score is the sum of these penalties.
+    """
+    true, pred = validate_pair(y_true, y_pred)
+    d = pred - true
+
+    return np.where(d < 0, np.exp(-d / 13) - 1, np.exp(d / 10) - 1)
 
 
 def nasa_score(y_true, y_pred) -> float:
     """NASA asymmetric scoring function for RUL prediction (lower is better).
 
-    With d = predicted RUL - true RUL, each engine contributes
-    exp(-d / 13) - 1 when d < 0 (early prediction) and
-    exp(d / 10) - 1 when d >= 0 (late prediction). Late predictions are
-    penalized more heavily because they risk running an engine past failure.
-
     The score is a sum over engines, so it grows with the number of
     engines and should only be compared on the same test set.
     """
-    true, pred = _validate_pair(y_true, y_pred)
-    d = pred - true
-
-    penalties = np.where(d < 0, np.exp(-d / 13) - 1, np.exp(d / 10) - 1)
-
-    return float(penalties.sum())
+    return float(nasa_penalties(y_true, y_pred).sum())
