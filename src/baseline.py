@@ -9,6 +9,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from src.features import (
+    add_history_features,
     attach_test_rul,
     last_cycle_rows,
     select_feature_columns,
@@ -38,25 +39,46 @@ def prepare_data(
     validation_fraction: float = 0.2,
     seed: int = 42,
     normalize_conditions: bool = False,
+    history_window: int | None = None,
 ) -> PreparedData:
     """Build train, validation and last-cycle test frames for one subset.
 
     Everything learned from data (the split, the per-condition scaler,
     the feature list) is learned from the training part only.
+
+    With history_window set, each varying sensor also gets a trailing mean
+    and a trailing change over that many cycles. These are computed on
+    each engine's full trajectory, after normalization and before the test
+    set is cut down to its last cycle, so the test rows see their history.
     """
     labeled = add_rul_targets(train_df, cap=cap)
     fit_df, validation_df = split_by_engine(
         labeled, validation_fraction=validation_fraction, seed=seed
     )
-    test_last = attach_test_rul(last_cycle_rows(test_df), rul_df, cap=cap)
+    test_full = test_df
 
     if normalize_conditions:
         scaler = ConditionScaler(SENSOR_COLUMNS).fit(fit_df)
         fit_df = scaler.transform(fit_df)
         validation_df = scaler.transform(validation_df)
-        test_last = scaler.transform(test_last)
+        test_full = scaler.transform(test_full)
 
     features = select_feature_columns(fit_df)
+
+    if history_window is not None:
+        sensors = features
+        fit_df = add_history_features(fit_df, sensors, history_window)
+        validation_df = add_history_features(
+            validation_df, sensors, history_window
+        )
+        test_full = add_history_features(test_full, sensors, history_window)
+        features = features + [
+            f"{sensor}_{kind}{history_window}"
+            for sensor in sensors
+            for kind in ("mean", "delta")
+        ]
+
+    test_last = attach_test_rul(last_cycle_rows(test_full), rul_df, cap=cap)
 
     return PreparedData(
         train=fit_df,

@@ -153,3 +153,87 @@ def test_attach_test_rul_invalid_cap_raises_error(cap):
 def test_attach_test_rul_missing_columns_raise_error():
     with pytest.raises(ValueError, match="unit_number and RUL"):
         attach_test_rul(make_test_last(), pd.DataFrame({"x": [1]}))
+
+def make_history_df():
+    return pd.DataFrame(
+        {
+            "unit_number": [1] * 5 + [2] * 3,
+            "cycle": [1, 2, 3, 4, 5, 1, 2, 3],
+            "sensor_2": [1.0, 2.0, 4.0, 7.0, 11.0, 100.0, 100.0, 100.0],
+        }
+    )
+
+
+def test_history_features_known_values():
+    from src.features import add_history_features
+
+    result = add_history_features(make_history_df(), ["sensor_2"], window=3)
+    first = result[result["unit_number"] == 1]
+
+    assert first["sensor_2_mean3"].tolist() == pytest.approx(
+        [1.0, 1.5, 7 / 3, 13 / 3, 22 / 3]
+    )
+    # value now minus value two cycles earlier; engine start uses its first value
+    assert first["sensor_2_delta3"].tolist() == pytest.approx(
+        [0.0, 1.0, 3.0, 5.0, 7.0]
+    )
+
+
+def test_history_features_do_not_mix_engines():
+    from src.features import add_history_features
+
+    result = add_history_features(make_history_df(), ["sensor_2"], window=3)
+    second = result[result["unit_number"] == 2]
+
+    assert second["sensor_2_mean3"].tolist() == pytest.approx([100.0] * 3)
+    assert second["sensor_2_delta3"].tolist() == pytest.approx([0.0] * 3)
+
+
+def test_history_features_never_look_at_future_rows():
+    from src.features import add_history_features
+
+    original = make_history_df()
+    changed = original.copy()
+    changed.loc[4, "sensor_2"] = 9999.0  # engine 1, last cycle
+
+    before = add_history_features(original, ["sensor_2"], window=3)
+    after = add_history_features(changed, ["sensor_2"], window=3)
+
+    columns = ["sensor_2_mean3", "sensor_2_delta3"]
+    pd.testing.assert_frame_equal(
+        before.loc[:3, columns], after.loc[:3, columns]
+    )
+
+
+def test_history_features_sort_rows_and_keep_input_unchanged():
+    from src.features import add_history_features
+
+    shuffled = make_history_df().sample(frac=1, random_state=0)
+    snapshot = shuffled.copy()
+
+    result = add_history_features(shuffled, ["sensor_2"], window=3)
+
+    pd.testing.assert_frame_equal(shuffled, snapshot)
+    assert result["unit_number"].tolist() == [1] * 5 + [2] * 3
+    assert result["cycle"].tolist() == [1, 2, 3, 4, 5, 1, 2, 3]
+    assert result["sensor_2_mean3"].iloc[4] == pytest.approx(22 / 3)
+
+
+def test_history_features_validate_input():
+    from src.features import add_history_features
+
+    df = make_history_df()
+
+    with pytest.raises(ValueError, match="Missing required columns"):
+        add_history_features(df, ["sensor_3"])
+
+    with pytest.raises(ValueError, match="cannot be empty"):
+        add_history_features(df.iloc[0:0], ["sensor_2"])
+
+    for bad_window in (1, 0, 2.5, True):
+        with pytest.raises(ValueError, match="window"):
+            add_history_features(df, ["sensor_2"], window=bad_window)
+
+    duplicated = pd.concat([df, df.iloc[[0]]])
+    with pytest.raises(ValueError, match="Duplicate"):
+        add_history_features(duplicated, ["sensor_2"])

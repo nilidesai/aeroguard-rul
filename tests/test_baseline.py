@@ -162,3 +162,65 @@ def test_collected_predictions_match_the_evaluation_table():
         assert rmse(
             group["true_rul_capped"], group["predicted_rul"]
         ) == pytest.approx(expected)
+
+def make_prepared_with_history(multi=False, window=5):
+    unit_ids = list(range(1, 11))
+    lengths = [60 + 5 * i for i in range(10)]
+    train = make_engines(unit_ids, lengths, multi=multi)
+
+    test_ids = [1, 2, 3]
+    cut = {1: 30, 2: 40, 3: 50}
+    test = make_engines(test_ids, [60, 70, 80], truncate=cut, seed=1,
+                        multi=multi)
+    rul = pd.DataFrame(
+        {"unit_number": test_ids, "RUL": [60 - 30 + 5, 70 - 40, 80 - 50]}
+    )
+
+    return prepare_data(
+        train, test, rul, cap=125, validation_fraction=0.3, seed=7,
+        normalize_conditions=multi, history_window=window,
+    )
+
+
+def test_history_window_adds_features_to_every_frame():
+    plain = make_prepared()
+    data = make_prepared_with_history()
+
+    assert len(data.features) == 3 * len(plain.features)
+    assert "sensor_2_mean5" in data.features
+    assert "sensor_2_delta5" in data.features
+
+    for frame in (data.train, data.validation, data.test_last):
+        assert set(data.features) <= set(frame.columns)
+        assert np.isfinite(frame[data.features].to_numpy()).all()
+
+
+def test_history_window_test_rows_see_their_history():
+    data = make_prepared_with_history(window=5)
+    row = data.test_last[data.test_last["unit_number"] == 1].iloc[0]
+
+    # engine 1 is cut at cycle 30, sensor_2 is about equal to the cycle
+    assert row["cycle"] == 30
+    assert row["sensor_2_mean5"] == pytest.approx(28.0, abs=1.5)
+    assert row["sensor_2_delta5"] == pytest.approx(4.0, abs=2.0)
+
+
+def test_history_window_keeps_one_row_per_test_engine():
+    data = make_prepared_with_history()
+
+    assert len(data.test_last) == 3
+    assert data.test_last["unit_number"].is_unique
+
+
+def test_history_window_works_with_condition_normalization():
+    data = make_prepared_with_history(multi=True)
+
+    assert "sensor_2_mean5" in data.features
+    assert np.isfinite(data.train[data.features].to_numpy()).all()
+
+
+def test_baselines_run_on_history_features():
+    results = evaluate_baselines(make_prepared_with_history())
+
+    assert len(results) == 9
+    assert np.isfinite(results["rmse"]).all()

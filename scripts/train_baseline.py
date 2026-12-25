@@ -16,6 +16,14 @@ ASSETS_DIR = PROJECT_ROOT / "assets"
 MULTI_CONDITION_SUBSETS = {"FD002", "FD004"}
 
 
+def output_suffix(args) -> str:
+    """File-name suffix so history runs never overwrite the baseline files."""
+    if args.history_window is None:
+        return args.subset
+
+    return f"{args.subset}_window{args.history_window}"
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Train and score the baseline RUL models."
@@ -25,6 +33,10 @@ def parse_args():
     )
     parser.add_argument("--cap", type=int, default=125)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--history-window", type=int, default=None,
+        help="Add trailing mean and change features over this many cycles.",
+    )
     return parser.parse_args()
 
 
@@ -40,13 +52,15 @@ def main():
         cap=args.cap,
         seed=args.seed,
         normalize_conditions=args.subset in MULTI_CONDITION_SUBSETS,
+        history_window=args.history_window,
     )
 
     results = evaluate_baselines(data, cap=args.cap, seed=args.seed)
     results.insert(0, "subset", args.subset)
+    results.insert(1, "history_window", args.history_window)
 
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
-    output_path = ASSETS_DIR / f"baseline_results_{args.subset}.csv"
+    output_path = ASSETS_DIR / f"baseline_results_{output_suffix(args)}.csv"
     results.to_csv(output_path, index=False)
 
     pd.set_option("display.width", 200)

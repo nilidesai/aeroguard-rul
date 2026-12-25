@@ -26,6 +26,14 @@ MULTI_CONDITION_SUBSETS = {"FD002", "FD004"}
 CHART_MODELS = ["ridge", "hist_gradient_boosting"]
 
 
+def output_suffix(args) -> str:
+    """File-name suffix so history runs never overwrite the baseline files."""
+    if args.history_window is None:
+        return args.subset
+
+    return f"{args.subset}_window{args.history_window}"
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Analyze the direction of baseline test errors."
@@ -35,6 +43,10 @@ def parse_args():
     )
     parser.add_argument("--cap", type=int, default=125)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--history-window", type=int, default=None,
+        help="Add trailing mean and change features over this many cycles.",
+    )
     parser.add_argument(
         "--top", type=int, default=5,
         help="Engines listed per model in the worst-engine table.",
@@ -88,6 +100,7 @@ def main():
         cap=args.cap,
         seed=args.seed,
         normalize_conditions=args.subset in MULTI_CONDITION_SUBSETS,
+        history_window=args.history_window,
     )
 
     predictions = collect_test_predictions(
@@ -100,9 +113,9 @@ def main():
     worst.insert(0, "subset", args.subset)
 
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
-    csv_path = ASSETS_DIR / f"baseline_error_analysis_{args.subset}.csv"
-    png_path = ASSETS_DIR / f"baseline_error_analysis_{args.subset}.png"
-    worst_path = ASSETS_DIR / f"baseline_worst_engines_{args.subset}.csv"
+    csv_path = ASSETS_DIR / f"baseline_error_analysis_{output_suffix(args)}.csv"
+    png_path = ASSETS_DIR / f"baseline_error_analysis_{output_suffix(args)}.png"
+    worst_path = ASSETS_DIR / f"baseline_worst_engines_{output_suffix(args)}.csv"
 
     summary.to_csv(csv_path, index=False)
     worst.to_csv(worst_path, index=False)

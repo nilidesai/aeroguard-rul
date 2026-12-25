@@ -94,3 +94,55 @@ def attach_test_rul(
     result["RUL_capped"] = result["RUL"].clip(upper=cap)
 
     return result
+
+
+def add_history_features(
+    df: pd.DataFrame,
+    sensor_columns: list[str],
+    window: int = 5,
+) -> pd.DataFrame:
+    """Add trailing-window features that describe each engine's recent trend.
+
+    For every sensor, two columns are added:
+      - {sensor}_mean{window}: mean of the last `window` cycles, including
+        the current one (fewer at the start of an engine's life).
+      - {sensor}_delta{window}: current value minus the value
+        window - 1 cycles earlier. Near the start of an engine's life,
+        where that cycle does not exist, the engine's first value is used.
+
+    Only past and current rows feed each feature, never future ones, and
+    nothing crosses from one engine to another. Rows come back sorted by
+    engine and cycle.
+    """
+    required_columns = {"unit_number", "cycle", *sensor_columns}
+    missing = required_columns - set(df.columns)
+
+    if missing:
+        raise ValueError(f"Missing required columns: {sorted(missing)}")
+
+    if df.empty:
+        raise ValueError("Dataframe cannot be empty.")
+
+    if isinstance(window, bool) or not isinstance(window, int) or window < 2:
+        raise ValueError("window must be an integer of at least 2.")
+
+    if df.duplicated(["unit_number", "cycle"]).any():
+        raise ValueError("Duplicate engine-cycle rows found.")
+
+    df = df.sort_values(["unit_number", "cycle"]).reset_index(drop=True)
+    grouped = df.groupby("unit_number")[list(sensor_columns)]
+
+    rolling_mean = (
+        grouped.rolling(window, min_periods=1)
+        .mean()
+        .reset_index(level=0, drop=True)
+    )
+    earlier = grouped.shift(window - 1).fillna(grouped.transform("first"))
+    delta = df[list(sensor_columns)] - earlier
+
+    new_columns = {}
+    for sensor in sensor_columns:
+        new_columns[f"{sensor}_mean{window}"] = rolling_mean[sensor]
+        new_columns[f"{sensor}_delta{window}"] = delta[sensor]
+
+    return pd.concat([df, pd.DataFrame(new_columns)], axis=1)
