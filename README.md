@@ -22,7 +22,8 @@ A point estimate such as "this engine has 40 cycles left" is hard to act on. Mai
 - **Sensor screening** for all four subsets: constant-sensor detection and within-engine trend strength.
 - **Baseline models on FD001**: a predict-the-average floor, ridge regression and gradient boosting, scored with RMSE and the NASA score on held-out training engines and on the official test set.
 - **Error-direction analysis** of the baselines: how often and by how much each model predicts late, and which test engines drive the NASA score.
-- **124 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
+- **Rolling history features**: a trailing mean and a trailing change per sensor, computed per engine from past cycles only, tested against future leakage.
+- **134 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
  
 ## Findings so far
  
@@ -117,6 +118,26 @@ Boosting is late about as often as ridge and is more accurate on average, so the
 
 This is one split, one seed and one test set, and two engines decide the gap, so it does not show that either model is better. Likely reasons, not yet tested: single-cycle inputs give no view of an engine's history, so mid-life engines can look healthy. History-based features are the next step. Tables are in `assets/baseline_error_analysis_FD001.csv` and `assets/baseline_worst_engines_FD001.csv`.
 
+### 7. Does recent history help?
+
+Each sensor got two extra features: its mean over the last 5 or 15 cycles, and its change over that window. They use only the current and earlier cycles of the same engine, and a test checks that changing a later row never changes an earlier feature. The window was chosen on validation RMSE, which picks 5 for both models. Window 15 is shown for comparison only, because choosing it on test results would be selecting on the test set.
+
+| Model | History | Validation RMSE | Test RMSE (raw labels) | Test NASA score (raw labels) |
+|---|---|---:|---:|---:|
+| Ridge | none | 20.89 | 21.66 | 1,281 |
+| Ridge | 5 cycles | 20.55 | 21.85 | 1,421 |
+| Ridge | 15 cycles | 20.61 | 20.24 | 820 |
+| Gradient boosting | none | 17.99 | 18.83 | 1,480 |
+| Gradient boosting | 5 cycles | 17.87 | 18.64 | 995 |
+| Gradient boosting | 15 cycles | 18.39 | 18.42 | 945 |
+
+- **Accuracy barely changed.** Validation RMSE moved by at most about 0.5 cycles, and window 15 made boosting slightly worse on validation. History did not clearly make the models more accurate.
+- **The NASA score moved because a few engines moved.** With window 5, boosting's error on engine 41 fell from 61 to 37 cycles (penalty 449 to 41) and on engine 27 from 57 to 47 (290 to 104). Engine 79 did not improve: it is still predicted about 55 cycles late (true RUL 63, predicted 119). Engine 37 got worse, from 60 to 189. The three worst engines now make up 56% of boosting's score, down from 70%.
+- **Ridge got worse at window 5 and better at window 15.** Its worst engines shifted instead of shrinking, which fits a score that rests on a handful of engines.
+- **The costliest errors are engines close to failure.** Engines 41, 37 and 18 have true RUL of 18, 21 and 28 and are among the highest-penalty engines for both models in almost every setting, predicted to have about 55 to 80 cycles left. This is the unsafe direction.
+
+This is one split, one seed and one test set. The NASA ranking of the two models also flips between the validation rows and the test engines, so no model or window should be called best from these numbers. A possible reason for the near-failure errors, not tested here, is that most training rows are mid-life, so predictions are pulled toward the middle. Results are in `assets/baseline_results_FD001_window5.csv` and `..._window15.csv`, with the matching error tables and charts beside them.
+
 ## Dataset
  
 **NASA C-MAPSS Turbofan Engine Degradation Simulation** (Saxena, Goebel, Simon and Eklund, "Damage Propagation Modeling for Aircraft Engine Run-to-Failure Simulation", PHM 2008), available from NASA's Prognostics Center of Excellence data repository.
@@ -141,7 +162,7 @@ The data is not included in this repository. Download it and extract the files i
 - [x] Target distribution and cap-impact analysis
 - [x] Per-operating-condition normalization and sensor screening for all four subsets
 - [x] Error-direction analysis of the baselines
-- [ ] Time-series feature engineering
+- [x] Rolling-window history features (tested on FD001)
 - [x] Baseline RUL models on FD001, with an engine-wise train/validation split to avoid leakage
 - [ ] Baselines on FD002 to FD004 (the per-condition scaler is already built)
 - [ ] Quantile regression intervals
@@ -172,7 +193,7 @@ aeroguard-rul/
 │   ├── cap_analysis.py        # Cap impact statistics
 │   ├── operating_conditions.py # Operating-condition labels and scaler
 │   ├── sensor_screening.py    # Sensor variability and trend screening
-│   ├── features.py            # Feature selection, last-cycle test rows
+│   ├── features.py            # Feature selection, last-cycle rows, history features
 │   ├── splits.py              # Engine-wise train/validation split
 │   ├── metrics.py             # RMSE and NASA score
 │   ├── error_analysis.py      # Error direction and worst-engine analysis
@@ -202,7 +223,7 @@ python scripts/analyze_rul_distribution.py
 python scripts/analyze_rul_cap_impact.py
 python scripts/plot_sensor_trends.py
 python scripts/screen_sensors.py
-python scripts/train_baseline.py              # add --subset FD002 etc.
+python scripts/train_baseline.py              # add --subset FD002 or --history-window 5
 python scripts/analyze_baseline_errors.py
 ```
  
