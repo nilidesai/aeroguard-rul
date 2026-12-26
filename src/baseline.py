@@ -17,7 +17,7 @@ from src.features import (
 from src.metrics import nasa_score, rmse
 from src.operating_conditions import ConditionScaler
 from src.sensor_screening import SENSOR_COLUMNS
-from src.splits import split_by_engine
+from src.splits import sample_truncation_points, split_by_engine
 from src.target_engineering import add_rul_targets
 
 
@@ -27,6 +27,7 @@ class PreparedData:
 
     train: pd.DataFrame
     validation: pd.DataFrame
+    validation_truncated: pd.DataFrame
     test_last: pd.DataFrame
     features: list[str]
 
@@ -40,6 +41,8 @@ def prepare_data(
     seed: int = 42,
     normalize_conditions: bool = False,
     history_window: int | None = None,
+    validation_cuts: int = 5,
+    min_cut_cycle: int = 30,
 ) -> PreparedData:
     """Build train, validation and last-cycle test frames for one subset.
 
@@ -50,6 +53,9 @@ def prepare_data(
     and a trailing change over that many cycles. These are computed on
     each engine's full trajectory, after normalization and before the test
     set is cut down to its last cycle, so the test rows see their history.
+
+    validation_truncated mimics the test set: validation_cuts random cut
+    points per validation engine, each scored at its cut cycle only.
     """
     labeled = add_rul_targets(train_df, cap=cap)
     fit_df, validation_df = split_by_engine(
@@ -79,10 +85,17 @@ def prepare_data(
         ]
 
     test_last = attach_test_rul(last_cycle_rows(test_full), rul_df, cap=cap)
+    validation_truncated = sample_truncation_points(
+        validation_df,
+        n_cuts=validation_cuts,
+        min_cycle=min_cut_cycle,
+        seed=seed,
+    )
 
     return PreparedData(
         train=fit_df,
         validation=validation_df,
+        validation_truncated=validation_truncated,
         test_last=test_last,
         features=features,
     )
@@ -135,6 +148,11 @@ def fit_predict_baselines(
             "validation": np.clip(
                 model.predict(data.validation[data.features]), 0, cap
             ),
+            "validation_truncated": np.clip(
+                model.predict(data.validation_truncated[data.features]),
+                0,
+                cap,
+            ),
             "test": np.clip(
                 model.predict(data.test_last[data.features]), 0, cap
             ),
@@ -172,11 +190,14 @@ def evaluate_baselines(
     cap: int = 125,
     seed: int = 42,
 ) -> pd.DataFrame:
-    """Fit each baseline on the training rows and score it three ways.
+    """Fit each baseline on the training rows and score it four ways.
 
     Splits reported:
       - validation: every row of the held-out training engines, scored
         against capped RUL (easier than the real test, see README).
+      - validation_truncated: random cut points of the held-out engines,
+        scored at the cut cycle only, against capped RUL. This mimics how
+        the test set is built and is used to choose settings.
       - test_capped_truth: last cycle of each test engine, true RUL
         clipped at the cap.
       - test_raw_truth: the same predictions against the unclipped true
@@ -189,6 +210,10 @@ def evaluate_baselines(
     for name, preds in predictions.items():
         evaluations = {
             "validation": (data.validation["RUL_capped"], preds["validation"]),
+            "validation_truncated": (
+                data.validation_truncated["RUL_capped"],
+                preds["validation_truncated"],
+            ),
             "test_capped_truth": (data.test_last["RUL_capped"], preds["test"]),
             "test_raw_truth": (data.test_last["RUL"], preds["test"]),
         }

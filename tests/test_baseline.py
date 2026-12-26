@@ -98,9 +98,10 @@ def test_baseline_table_has_every_model_and_split():
 
     assert set(result["model"]) == set(make_baseline_models())
     assert set(result["split"]) == {
-        "validation", "test_capped_truth", "test_raw_truth",
+        "validation", "validation_truncated",
+        "test_capped_truth", "test_raw_truth",
     }
-    assert len(result) == 9
+    assert len(result) == 12
 
 
 def test_trained_models_beat_the_mean_baseline_on_validation():
@@ -222,5 +223,32 @@ def test_history_window_works_with_condition_normalization():
 def test_baselines_run_on_history_features():
     results = evaluate_baselines(make_prepared_with_history())
 
-    assert len(results) == 9
+    assert len(results) == 12
     assert np.isfinite(results["rmse"]).all()
+
+def test_truncated_validation_has_cuts_per_validation_engine():
+    data = make_prepared()
+    truncated = data.validation_truncated
+    engines = data.validation["unit_number"].nunique()
+
+    assert truncated["unit_number"].nunique() == engines
+    assert len(truncated) == 5 * engines
+    assert set(truncated["unit_number"]) == set(data.validation["unit_number"])
+
+
+def test_truncated_validation_rows_are_scored_against_capped_rul():
+    data = make_prepared()
+
+    assert (data.validation_truncated["RUL"] >= 1).all()
+    assert set(data.features) <= set(data.validation_truncated.columns)
+    assert (
+        data.validation_truncated["RUL_capped"]
+        <= data.validation_truncated["RUL"]
+    ).all()
+
+
+def test_truncated_validation_keeps_history_features():
+    data = make_prepared_with_history()
+
+    assert "sensor_2_mean5" in data.validation_truncated.columns
+    assert np.isfinite(data.validation_truncated[data.features].to_numpy()).all()
