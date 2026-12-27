@@ -7,7 +7,7 @@
  
 AeroGuard RUL is a machine learning project on NASA's C-MAPSS turbofan degradation data. The goal is to predict an engine's Remaining Useful Life (RUL) and attach calibrated uncertainty to each prediction, so that maintenance decisions can be based on risk rather than a single number.
  
-> **Status: early stage.** The data pipeline, validation, target analysis, operating-condition normalization and sensor screening are done and tested. Baseline models with history features are scored on FD001 (see [Findings](#5-first-baseline-results-on-fd001) and section 7). Stronger models and uncertainty estimation are next (see the [Roadmap](#roadmap)).
+> **Status: early stage.** The data pipeline, validation, target analysis, operating-condition normalization and sensor screening are done and tested. Baseline models with history features are scored on FD001 (see [Findings](#5-first-baseline-results-on-fd001) and section 7), with conformal prediction intervals in section 8. Quantile regression, a maintenance simulation and the other subsets are next (see the [Roadmap](#roadmap)).
  
 ## Why this project
  
@@ -24,7 +24,8 @@ A point estimate such as "this engine has 40 cycles left" is hard to act on. Mai
 - **Error-direction analysis** of the baselines: how often and by how much each model predicts late, and which test engines drive the NASA score.
 - **Rolling history features**: a trailing mean and a trailing change per sensor, computed per engine from past cycles only, tested against future leakage.
 - **Test-like validation and multi-seed comparison**: validation rows are cut at random cycles like the test set, and settings are compared across five splits.
-- **152 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
+- **Conformal prediction intervals**: two-sided intervals and one-sided lower bounds for the baselines, with coverage checked on the test engines over five calibration splits.
+- **172 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
  
 ## Findings so far
  
@@ -146,6 +147,33 @@ RMSE in cycles, mean over five seeds. Validation is the truncated validation; te
 
 Limits: the engine-level results come from one split, and engine rankings change with the seed. With windows of 100 to 150 cycles, most rows have their whole history inside the window, so the features are close to the mean and total change since the engine started. Whether the models mostly learn engine age has not been tested. Results are in `assets/window_comparison_*_FD001.csv`, `assets/baseline_results_FD001_window*.csv` and `assets/baseline_*_FD001_window100.*`.
 
+### 8. Prediction intervals with split conformal prediction
+
+A point estimate of remaining life is hard to act on without a statement of how wrong it can be. Split conformal prediction builds an interval from a model's errors on engines it was not trained on. The truncated validation engines (5 random cut points on each of 20 held-out engines, 100 rows) are the calibration set. The threshold is a high quantile of their absolute errors, and the interval for a test engine is its prediction plus and minus that threshold, never below 0. A one-sided lower bound is built the same way from late errors only: with the stated confidence, the engine has at least that many cycles left.
+
+Models are trained and calibrated on RUL capped at 125 and coverage is measured on the 100 test engines, repeated over five calibration splits. Mean over the five splits, interval at the target level (full width in cycles):
+
+| Target coverage | Model | Coverage | Width | Near-failure coverage | Lower-bound coverage |
+|---|---|---:|---:|---:|---:|
+| 80% | Ridge | 0.91 | 50.1 | 0.93 | 0.86 |
+| 80% | Gradient boosting | 0.84 | 38.8 | 0.99 | 0.84 |
+| 80% | Predict the average | 0.77 | 110.9 | 0.23 | 0.77 |
+| 90% | Ridge | 0.95 | 60.6 | 0.99 | 0.96 |
+| 90% | Gradient boosting | 0.93 | 53.5 | 1.00 | 0.93 |
+| 90% | Predict the average | 0.90 | 141.7 | 0.68 | 0.90 |
+| 95% | Ridge | 0.95 | 68.1 | 1.00 | 0.98 |
+| 95% | Gradient boosting | 0.96 | 64.3 | 1.00 | 0.98 |
+| 95% | Predict the average | 0.98 | 156.9 | 0.94 | 0.98 |
+
+Near failure means true RUL below 50 cycles (30 test engines).
+
+- **Coverage is at or above target.** Gradient boosting covers 84%, 93% and 96% against targets of 80%, 90% and 95%, with a spread of 2 to 7 points across the five splits. Ridge over-covers at the 80% level (91%). Measured against the raw test labels instead, boosting covers 80%, 90% and 95%.
+- **Better models give narrower intervals for the same coverage.** At 90%, boosting's interval is about 54 cycles wide, against about 142 for predicting the average. Even so, an interval of roughly plus or minus 27 cycles is wide next to a life of up to 145 cycles.
+- **Near-failure engines are covered, mostly by being over-covered.** Coverage there is 93% to 100% for the two models, above the overall level, because the same width is applied to every engine and errors are smaller near failure. For predicting the average, coverage near failure is only 23% to 94% even though its overall coverage matches the target, which shows how an overall figure can hide a failure in the group that matters most.
+- **A first attempt was far too wide.** Calibrating on raw RUL gave 99% to 100% coverage at a 90% target and intervals of about 90 to 97 cycles. The calibration cuts reached a true RUL of 234 cycles, but the models predict at most 125, so those cuts produced very large errors. Calibrating on the capped target fixed most of it. For ridge, part of the gap remained, because a few of its calibration engines have large errors.
+
+Limits: the guarantee is an average over engines, not a statement about any one engine. The calibration set is 100 rows from only 20 engines, and rows from one engine are correlated, so the threshold is noisy. All coverage figures come from one fixed test set of 100 engines, where a difference of three points is within sampling noise. One width is used for every engine, so intervals near failure are wider than they need to be. Results are in `assets/conformal_*_FD001_window100_capped.csv`.
+
 ## Dataset
  
 **NASA C-MAPSS Turbofan Engine Degradation Simulation** (Saxena, Goebel, Simon and Eklund, "Damage Propagation Modeling for Aircraft Engine Run-to-Failure Simulation", PHM 2008), available from NASA's Prognostics Center of Excellence data repository.
@@ -174,7 +202,7 @@ The data is not included in this repository. Download it and extract the files i
 - [x] Baseline RUL models on FD001, with an engine-wise train/validation split to avoid leakage
 - [ ] Baselines on FD002 to FD004 (the per-condition scaler is already built)
 - [ ] Quantile regression intervals
-- [ ] Conformal prediction intervals
+- [x] Conformal prediction intervals (split conformal, FD001)
 - [ ] Maintenance policy simulation
  
 **Planned evaluation:** RMSE, the NASA asymmetric score, prediction interval coverage and mean interval width.
@@ -194,7 +222,8 @@ aeroguard-rul/
 │   ├── screen_sensors.py
 │   ├── train_baseline.py
 │   ├── analyze_baseline_errors.py
-│   └── compare_windows.py
+│   ├── compare_windows.py
+│   └── run_conformal.py
 ├── src/
 │   ├── data_loader.py         # Loading and validation
 │   ├── target_engineering.py  # RUL target construction
@@ -207,6 +236,7 @@ aeroguard-rul/
 │   ├── metrics.py             # RMSE and NASA score
 │   ├── error_analysis.py      # Error direction and worst-engine analysis
 │   ├── comparison.py          # Multi-seed comparison of history windows
+│   ├── conformal.py           # Conformal intervals and coverage metrics
 │   └── baseline.py            # Baseline models and evaluation
 ├── tests/
 ├── pyproject.toml
@@ -236,6 +266,7 @@ python scripts/screen_sensors.py
 python scripts/train_baseline.py              # add --subset FD002 or --history-window 5
 python scripts/analyze_baseline_errors.py     # add --history-window 100
 python scripts/compare_windows.py
+python scripts/run_conformal.py               # prediction intervals
 ```
  
 ## License
