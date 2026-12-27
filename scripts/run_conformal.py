@@ -43,6 +43,13 @@ def parse_args():
         "--near-failure", type=float, default=50,
         help="True RUL below this counts as near failure.",
     )
+    parser.add_argument(
+        "--truth", choices=["capped", "raw"], default="capped",
+        help=(
+            "Target used for calibration and for the main coverage figures. "
+            "The models predict capped RUL, so capped is the default."
+        ),
+    )
     parser.add_argument("--cap", type=int, default=125)
     return parser.parse_args()
 
@@ -76,9 +83,12 @@ def main():
         )
         predictions = fit_predict_baselines(data, cap=args.cap, seed=seed)
 
-        # Calibrate against the raw RUL, the same target the test is scored on.
-        y_cal = data.validation_truncated["RUL"].to_numpy()
-        y_test = data.test_last["RUL"].to_numpy()
+        # Calibrate and score against the same target. The models predict
+        # capped RUL, so capped is the default; raw is kept as a check.
+        column = "RUL_capped" if args.truth == "capped" else "RUL"
+        y_cal = data.validation_truncated[column].to_numpy()
+        y_test = data.test_last[column].to_numpy()
+        y_test_raw = data.test_last["RUL"].to_numpy()
         near = y_test < args.near_failure
 
         for model, preds in predictions.items():
@@ -92,6 +102,10 @@ def main():
                 overall = interval_metrics(y_test, lower, upper)
                 cov_near, n_near = coverage_for(y_test, lower, upper, near)
                 cov_far, n_far = coverage_for(y_test, lower, upper, ~near)
+
+                coverage_raw = interval_metrics(
+                    y_test_raw, lower, upper
+                )["coverage"]
 
                 bound = conformal_lower_bound(
                     y_cal, cal_pred, test_pred, alpha
@@ -109,6 +123,7 @@ def main():
                         "alpha": alpha,
                         "target": 1 - alpha,
                         "coverage": overall["coverage"],
+                        "coverage_raw_truth": coverage_raw,
                         "mean_width": overall["mean_width"],
                         "median_width": overall["median_width"],
                         "coverage_near_failure": cov_near,
@@ -124,6 +139,7 @@ def main():
     results = pd.DataFrame(rows)
     results.insert(0, "subset", args.subset)
     results.insert(1, "history_window", args.history_window)
+    results.insert(2, "truth", args.truth)
 
     summary = (
         results.groupby(["model", "alpha"], sort=False)
@@ -131,6 +147,7 @@ def main():
             target=("target", "first"),
             coverage=("coverage", "mean"),
             coverage_sd=("coverage", "std"),
+            coverage_raw_truth=("coverage_raw_truth", "mean"),
             mean_width=("mean_width", "mean"),
             near_failure_coverage=("coverage_near_failure", "mean"),
             n_near=("n_near_failure", "first"),
@@ -140,7 +157,7 @@ def main():
         .reset_index()
     )
 
-    suffix = f"{args.subset}_window{args.history_window}"
+    suffix = f"{args.subset}_window{args.history_window}_{args.truth}"
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
     results.to_csv(ASSETS_DIR / f"conformal_{suffix}.csv", index=False)
     summary.to_csv(ASSETS_DIR / f"conformal_summary_{suffix}.csv", index=False)
@@ -149,7 +166,8 @@ def main():
     pd.set_option("display.max_columns", None)
     print(
         f"\n{args.subset}, history window {args.history_window}, seeds "
-        f"{args.seeds}: coverage of true RUL on the test engines\n"
+        f"{args.seeds}: calibrated on {args.truth} RUL; coverage on the "
+        f"test engines (coverage_raw_truth uses the raw test RUL)\n"
     )
     print(summary.to_string(index=False, float_format=lambda v: f"{v:.2f}"))
     print(
