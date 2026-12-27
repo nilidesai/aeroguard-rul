@@ -7,7 +7,7 @@
  
 AeroGuard RUL is a machine learning project on NASA's C-MAPSS turbofan degradation data. The goal is to predict an engine's Remaining Useful Life (RUL) and attach calibrated uncertainty to each prediction, so that maintenance decisions can be based on risk rather than a single number.
  
-> **Status: early stage.** The data pipeline, validation, target analysis, operating-condition normalization and sensor screening are done and tested. First baseline models are scored on FD001 (see [Findings](#5-first-baseline-results-on-fd001)). Stronger models and uncertainty estimation are next (see the [Roadmap](#roadmap)).
+> **Status: early stage.** The data pipeline, validation, target analysis, operating-condition normalization and sensor screening are done and tested. Baseline models with history features are scored on FD001 (see [Findings](#5-first-baseline-results-on-fd001) and section 7). Stronger models and uncertainty estimation are next (see the [Roadmap](#roadmap)).
  
 ## Why this project
  
@@ -23,7 +23,8 @@ A point estimate such as "this engine has 40 cycles left" is hard to act on. Mai
 - **Baseline models on FD001**: a predict-the-average floor, ridge regression and gradient boosting, scored with RMSE and the NASA score on held-out training engines and on the official test set.
 - **Error-direction analysis** of the baselines: how often and by how much each model predicts late, and which test engines drive the NASA score.
 - **Rolling history features**: a trailing mean and a trailing change per sensor, computed per engine from past cycles only, tested against future leakage.
-- **134 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
+- **Test-like validation and multi-seed comparison**: validation rows are cut at random cycles like the test set, and settings are compared across five splits.
+- **152 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
  
 ## Findings so far
  
@@ -95,7 +96,7 @@ Three simple models were fit on 80 training engines and scored on 20 held-out en
 - Gradient boosting has the lower RMSE, but ridge has the lower NASA score. Section 6 looks at why.
 - Validation and test RMSE are close for each model, which suggests the split is not flattering the results. This is one split and one seed, so small gaps should not be over-read.
 - Test labels are scored two ways because the models predict a capped RUL while NASA publishes uncapped labels. Full numbers are in `assets/baseline_results_FD001.csv`.
-- Not done yet: history-based features, tuning, FD002 to FD004, and any comparison with published results.
+- Not done yet: tuning, FD002 to FD004, and any comparison with published results. History-based features are tested in section 7.
 
 ### 6. Why the two metrics disagree
 
@@ -120,23 +121,30 @@ This is one split, one seed and one test set, and two engines decide the gap, so
 
 ### 7. Does recent history help?
 
-Each sensor got two extra features: its mean over the last 5 or 15 cycles, and its change over that window. They use only the current and earlier cycles of the same engine, and a test checks that changing a later row never changes an earlier feature. The window was chosen on validation RMSE, which picks 5 for both models. Window 15 is shown for comparison only, because choosing it on test results would be selecting on the test set.
+Each sensor got two extra features: its mean over a trailing window of cycles, and its change over that window. They use only the current and earlier cycles of the same engine, and a test checks that changing a later row never changes an earlier feature.
 
-| Model | History | Validation RMSE | Test RMSE (raw labels) | Test NASA score (raw labels) |
-|---|---|---:|---:|---:|
-| Ridge | none | 20.89 | 21.66 | 1,281 |
-| Ridge | 5 cycles | 20.55 | 21.85 | 1,421 |
-| Ridge | 15 cycles | 20.61 | 20.24 | 820 |
-| Gradient boosting | none | 17.99 | 18.83 | 1,480 |
-| Gradient boosting | 5 cycles | 17.87 | 18.64 | 995 |
-| Gradient boosting | 15 cycles | 18.39 | 18.42 | 945 |
+Two changes were needed to judge this fairly. First, the validation set was rebuilt to look like the test set. The test scores one row per engine, cut at some cycle before failure, while the old validation scored every row, mostly easy early-life ones. The new truncated validation draws 5 random cut points per held-out engine and scores only those rows. Second, everything was repeated over five seeds, each giving a different validation split. The window is chosen by RMSE on the truncated validation and never on the test set.
 
-- **Accuracy barely changed.** Validation RMSE moved by at most about 0.5 cycles, and window 15 made boosting slightly worse on validation. History did not clearly make the models more accurate.
-- **The NASA score moved because a few engines moved.** With window 5, boosting's error on engine 41 fell from 61 to 37 cycles (penalty 449 to 41) and on engine 27 from 57 to 47 (290 to 104). Engine 79 did not improve: it is still predicted about 55 cycles late (true RUL 63, predicted 119). Engine 37 got worse, from 60 to 189. The three worst engines now make up 56% of boosting's score, down from 70%.
-- **Ridge got worse at window 5 and better at window 15.** Its worst engines shifted instead of shrinking, which fits a score that rests on a handful of engines.
-- **The costliest errors are engines close to failure.** Engines 41, 37 and 18 have true RUL of 18, 21 and 28 and are among the highest-penalty engines for both models in almost every setting, predicted to have about 55 to 80 cycles left. This is the unsafe direction.
+| History window (cycles) | Ridge validation | Ridge test | Boosting validation | Boosting test |
+|---|---:|---:|---:|---:|
+| none | 22.30 | 21.47 | 20.46 | 18.55 |
+| 5 | 21.79 | 21.57 | 20.25 | 18.71 |
+| 15 | 21.39 | 20.12 | 20.32 | 18.44 |
+| 30 | 20.89 | 18.32 | 19.40 | 17.03 |
+| 50 | 19.84 | 18.83 | 17.26 | 16.49 |
+| 75 | 19.35 | 16.95 | 16.50 | 15.06 |
+| 100 | 19.24 | 17.48 | 16.20 | 16.11 |
+| 150 | 19.54 | 17.77 | 16.07 | 16.36 |
 
-This is one split, one seed and one test set. The NASA ranking of the two models also flips between the validation rows and the test engines, so no model or window should be called best from these numbers. A possible reason for the near-failure errors, not tested here, is that most training rows are mid-life, so predictions are pulled toward the middle. Results are in `assets/baseline_results_FD001_window5.csv` and `..._window15.csv`, with the matching error tables and charts beside them.
+RMSE in cycles, mean over five seeds. Validation is the truncated validation; test uses raw labels.
+
+- **History helps, but only with long windows.** Windows of 5 to 15 cycles changed little, which is why an earlier single-split look at them suggested history did not matter. The gain appears from about 30 cycles and levels off between 75 and 150.
+- **The window is fixed at 100 cycles** for both models, in the middle of that plateau. Test RMSE falls from 21.47 to 17.48 for ridge and from 18.55 to 16.11 for boosting, and the NASA score from about 1,150 to 465 and from about 1,010 to 394. Window 75 scores better on test for both models, but choosing it for that reason would be selecting on the test set.
+- **The gain is larger than the noise from splitting.** Validation RMSE varies by 1.4 to 2 cycles across seeds, depending on which engines are held out, while test RMSE varies by 0.1 to 0.9. It is still one fixed test set of 100 engines.
+- **The costliest errors changed.** At window 100, for the seed-42 split, engines 41, 37 and 18 (true RUL 18, 21 and 28) are no longer among the eight highest-penalty engines for either model. The largest late error falls from 60 to 36 cycles for ridge and from 61 to 40 for boosting. Late predictions now cause 56% of ridge's score (83% before) and 44% of boosting's (91% before), and boosting leans early (mean error -2.8, late for 42% of engines).
+- **Some errors remain.** Engine 15 (true RUL 83) is predicted at about 118 to 123 cycles in every configuration tried. The largest remaining errors are early predictions for engines with a long life left, such as engines 12 and 13. Some early errors on engines above the 125-cycle cap are built in, since predictions cannot exceed 125.
+
+Limits: the engine-level results come from one split, and engine rankings change with the seed. With windows of 100 to 150 cycles, most rows have their whole history inside the window, so the features are close to the mean and total change since the engine started. Whether the models mostly learn engine age has not been tested. Results are in `assets/window_comparison_*_FD001.csv`, `assets/baseline_results_FD001_window*.csv` and `assets/baseline_*_FD001_window100.*`.
 
 ## Dataset
  
@@ -162,7 +170,7 @@ The data is not included in this repository. Download it and extract the files i
 - [x] Target distribution and cap-impact analysis
 - [x] Per-operating-condition normalization and sensor screening for all four subsets
 - [x] Error-direction analysis of the baselines
-- [x] Rolling-window history features (tested on FD001)
+- [x] Rolling-window history features, with test-like validation and a multi-seed comparison (FD001)
 - [x] Baseline RUL models on FD001, with an engine-wise train/validation split to avoid leakage
 - [ ] Baselines on FD002 to FD004 (the per-condition scaler is already built)
 - [ ] Quantile regression intervals
@@ -185,7 +193,8 @@ aeroguard-rul/
 │   ├── analyze_rul_cap_impact.py
 │   ├── screen_sensors.py
 │   ├── train_baseline.py
-│   └── analyze_baseline_errors.py
+│   ├── analyze_baseline_errors.py
+│   └── compare_windows.py
 ├── src/
 │   ├── data_loader.py         # Loading and validation
 │   ├── target_engineering.py  # RUL target construction
@@ -197,6 +206,7 @@ aeroguard-rul/
 │   ├── splits.py              # Engine-wise train/validation split
 │   ├── metrics.py             # RMSE and NASA score
 │   ├── error_analysis.py      # Error direction and worst-engine analysis
+│   ├── comparison.py          # Multi-seed comparison of history windows
 │   └── baseline.py            # Baseline models and evaluation
 ├── tests/
 ├── pyproject.toml
@@ -224,7 +234,8 @@ python scripts/analyze_rul_cap_impact.py
 python scripts/plot_sensor_trends.py
 python scripts/screen_sensors.py
 python scripts/train_baseline.py              # add --subset FD002 or --history-window 5
-python scripts/analyze_baseline_errors.py
+python scripts/analyze_baseline_errors.py     # add --history-window 100
+python scripts/compare_windows.py
 ```
  
 ## License
