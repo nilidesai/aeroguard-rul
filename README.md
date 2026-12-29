@@ -24,8 +24,8 @@ A point estimate such as "this engine has 40 cycles left" is hard to act on. Mai
 - **Error-direction analysis** of the baselines: how often and by how much each model predicts late, and which test engines drive the NASA score.
 - **Rolling history features**: a trailing mean and a trailing change per sensor, computed per engine from past cycles only, tested against future leakage.
 - **Test-like validation and multi-seed comparison**: validation rows are cut at random cycles like the test set, and settings are compared across five splits.
-- **Conformal prediction intervals**: two-sided intervals and one-sided lower bounds for the baselines, with coverage checked on the test engines over five calibration splits.
-- **172 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
+- **Conformal prediction intervals**: two-sided intervals and one-sided lower bounds for the baselines, with coverage checked on the test engines over five calibration splits, and a per-group version that narrows intervals near failure.
+- **179 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
  
 ## Findings so far
  
@@ -172,7 +172,22 @@ Near failure means true RUL below 50 cycles (30 test engines).
 - **Near-failure engines are covered, mostly by being over-covered.** Coverage there is 93% to 100% for the two models, above the overall level, because the same width is applied to every engine and errors are smaller near failure. For predicting the average, coverage near failure is only 23% to 94% even though its overall coverage matches the target, which shows how an overall figure can hide a failure in the group that matters most.
 - **A first attempt was far too wide.** Calibrating on raw RUL gave 99% to 100% coverage at a 90% target and intervals of about 90 to 97 cycles. The calibration cuts reached a true RUL of 234 cycles, but the models predict at most 125, so those cuts produced very large errors. Calibrating on the capped target fixed most of it. For ridge, part of the gap remained, because a few of its calibration engines have large errors.
 
-Limits: the guarantee is an average over engines, not a statement about any one engine. The calibration set is 100 rows from only 20 engines, and rows from one engine are correlated, so the threshold is noisy. All coverage figures come from one fixed test set of 100 engines, where a difference of three points is within sampling noise. One width is used for every engine, so intervals near failure are wider than they need to be. Results are in `assets/conformal_*_FD001_window100_capped.csv`.
+#### Calibrating separately near failure
+
+One threshold applied to every engine over-covers engines close to failure and under-covers the rest. Calibrating separately for engines predicted below 50 cycles and engines predicted at 50 or more fixes most of that. The group comes from the prediction alone, so a test engine can be placed in it without knowing its true RUL. Results at the 90% target, mean over five splits, with near failure meaning true RUL below 50 (30 test engines):
+
+| Model | Calibration | Coverage | Width, all | Width, near failure | Coverage, near failure | Coverage, others |
+|---|---|---:|---:|---:|---:|---:|
+| Ridge | one threshold | 0.95 | 60.6 | 53.9 | 0.99 | 0.93 |
+| Ridge | per group | 0.91 | 60.0 | 42.0 | 0.87 | 0.93 |
+| Gradient boosting | one threshold | 0.93 | 53.5 | 47.7 | 1.00 | 0.89 |
+| Gradient boosting | per group | 0.93 | 52.2 | 29.0 | 0.97 | 0.92 |
+
+- **Near-failure intervals get much narrower.** For boosting, the width near failure falls from 47.7 to 29.0 cycles (39%) at the 90% level, with overall coverage unchanged at 0.93. The same pattern holds at 80% (36.1 to 19.5 cycles) and 95% (55.3 to 44.3). For ridge the reduction is about 20% to 25%.
+- **Coverage is more even across groups.** With one threshold, boosting covers 99% of near-failure engines but only 77% of the others at the 80% target. With a threshold per group it covers 87% and 81%.
+- **Ridge near failure lands slightly under target** at the 90% level (0.87), as does its one-sided lower bound (0.87 against 0.90). With 30 engines, that is within sampling noise of about six points, but it is worth watching.
+
+Limits: the guarantee is an average over engines, not a statement about any one engine. The calibration set is 100 rows from only 20 engines, and rows from one engine are correlated, so the threshold is noisy. All coverage figures come from one fixed test set of 100 engines, where a difference of three points is within sampling noise. Only two groups are used, because each group needs enough calibration points: at the 95% level one ridge split was skipped because a group had 18 points and 19 are needed. Finer groups would need a larger calibration set. The five splits share the same 100 test engines. Results are in `assets/conformal_*_FD001_window100_capped.csv`.
 
 ## Dataset
  
