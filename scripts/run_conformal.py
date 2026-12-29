@@ -8,6 +8,8 @@ from src.baseline import fit_predict_baselines, prepare_data
 from src.conformal import (
     conformal_interval,
     conformal_lower_bound,
+    group_conformal_interval,
+    group_conformal_lower_bound,
     interval_metrics,
     lower_bound_metrics,
 )
@@ -48,6 +50,13 @@ def parse_args():
         help=(
             "Target used for calibration and for the main coverage figures. "
             "The models predict capped RUL, so capped is the default."
+        ),
+    )
+    parser.add_argument(
+        "--group-threshold", type=float, nargs="+", default=[50],
+        help=(
+            "Predicted-RUL cut points for the grouped method. 50 gives two "
+            "groups: predicted below 50 cycles, and 50 or more."
         ),
     )
     parser.add_argument("--cap", type=int, default=125)
@@ -96,45 +105,76 @@ def main():
             test_pred = preds["test"]
 
             for alpha in args.alphas:
-                lower, upper = conformal_interval(
-                    y_cal, cal_pred, test_pred, alpha
-                )
-                overall = interval_metrics(y_test, lower, upper)
-                cov_near, n_near = coverage_for(y_test, lower, upper, near)
-                cov_far, n_far = coverage_for(y_test, lower, upper, ~near)
+                methods = {
+                    "overall": (
+                        conformal_interval(y_cal, cal_pred, test_pred, alpha),
+                        conformal_lower_bound(
+                            y_cal, cal_pred, test_pred, alpha
+                        ),
+                    ),
+                }
 
-                coverage_raw = interval_metrics(
-                    y_test_raw, lower, upper
-                )["coverage"]
+                # A group can have too few calibration points for a small
+                # alpha. Skip the grouped method then, and say so.
+                try:
+                    methods["grouped"] = (
+                        group_conformal_interval(
+                            y_cal, cal_pred, test_pred,
+                            args.group_threshold, alpha,
+                        ),
+                        group_conformal_lower_bound(
+                            y_cal, cal_pred, test_pred,
+                            args.group_threshold, alpha,
+                        ),
+                    )
+                except ValueError as error:
+                    print(
+                        f"Skipped grouped method (seed {seed}, {model}, "
+                        f"alpha {alpha}): {error}"
+                    )
 
-                bound = conformal_lower_bound(
-                    y_cal, cal_pred, test_pred, alpha
-                )
-                bound_all = lower_bound_metrics(y_test, bound)
-                bound_near = (
-                    float((y_test[near] >= bound[near]).mean())
-                    if near.any() else float("nan")
-                )
+                for method, ((lower, upper), bound) in methods.items():
+                    overall = interval_metrics(y_test, lower, upper)
+                    cov_near, n_near = coverage_for(
+                        y_test, lower, upper, near
+                    )
+                    cov_far, n_far = coverage_for(
+                        y_test, lower, upper, ~near
+                    )
+                    width = upper - lower
+                    coverage_raw = interval_metrics(
+                        y_test_raw, lower, upper
+                    )["coverage"]
+                    bound_all = lower_bound_metrics(y_test, bound)
+                    bound_near = (
+                        float((y_test[near] >= bound[near]).mean())
+                        if near.any() else float("nan")
+                    )
 
-                rows.append(
-                    {
-                        "seed": seed,
-                        "model": model,
-                        "alpha": alpha,
-                        "target": 1 - alpha,
-                        "coverage": overall["coverage"],
-                        "coverage_raw_truth": coverage_raw,
-                        "mean_width": overall["mean_width"],
-                        "median_width": overall["median_width"],
-                        "coverage_near_failure": cov_near,
-                        "n_near_failure": n_near,
-                        "coverage_far": cov_far,
-                        "n_far": n_far,
-                        "lower_bound_coverage": bound_all["coverage"],
-                        "lower_bound_mean_gap": bound_all["mean_gap"],
-                        "lower_bound_coverage_near": bound_near,
-                    }
-                )
+                    rows.append(
+                        {
+                            "seed": seed,
+                            "model": model,
+                            "method": method,
+                            "alpha": alpha,
+                            "target": 1 - alpha,
+                            "coverage": overall["coverage"],
+                            "coverage_raw_truth": coverage_raw,
+                            "mean_width": overall["mean_width"],
+                            "median_width": overall["median_width"],
+                            "mean_width_near_failure": (
+                                float(width[near].mean())
+                                if near.any() else float("nan")
+                            ),
+                            "coverage_near_failure": cov_near,
+                            "n_near_failure": n_near,
+                            "coverage_far": cov_far,
+                            "n_far": n_far,
+                            "lower_bound_coverage": bound_all["coverage"],
+                            "lower_bound_mean_gap": bound_all["mean_gap"],
+                            "lower_bound_coverage_near": bound_near,
+                        }
+                    )
 
     results = pd.DataFrame(rows)
     results.insert(0, "subset", args.subset)
@@ -142,17 +182,18 @@ def main():
     results.insert(2, "truth", args.truth)
 
     summary = (
-        results.groupby(["model", "alpha"], sort=False)
+        results.groupby(["model", "alpha", "method"], sort=False)
         .agg(
             target=("target", "first"),
             coverage=("coverage", "mean"),
             coverage_sd=("coverage", "std"),
-            coverage_raw_truth=("coverage_raw_truth", "mean"),
             mean_width=("mean_width", "mean"),
+            width_near=("mean_width_near_failure", "mean"),
             near_failure_coverage=("coverage_near_failure", "mean"),
             n_near=("n_near_failure", "first"),
             lower_bound_coverage=("lower_bound_coverage", "mean"),
             lower_bound_near=("lower_bound_coverage_near", "mean"),
+            coverage_far=("coverage_far", "mean"),
         )
         .reset_index()
     )
@@ -166,8 +207,8 @@ def main():
     pd.set_option("display.max_columns", None)
     print(
         f"\n{args.subset}, history window {args.history_window}, seeds "
-        f"{args.seeds}: calibrated on {args.truth} RUL; coverage on the "
-        f"test engines (coverage_raw_truth uses the raw test RUL)\n"
+        f"{args.seeds}: calibrated on {args.truth} RUL, grouped at "
+        f"predicted RUL {args.group_threshold}\n"
     )
     print(summary.to_string(index=False, float_format=lambda v: f"{v:.2f}"))
     print(

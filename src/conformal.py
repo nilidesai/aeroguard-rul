@@ -126,3 +126,75 @@ def lower_bound_metrics(y_true, lower) -> dict:
         "coverage": float((y >= low).mean()),
         "mean_gap": float((y - low).mean()),
     }
+
+
+def _group_ids(pred, thresholds) -> np.ndarray:
+    """Group index of each prediction: 0 below the first threshold, and so on."""
+    cuts = _as_vector(thresholds, "thresholds")
+
+    if (np.diff(cuts) <= 0).any():
+        raise ValueError("thresholds must be strictly increasing.")
+
+    return np.digitize(pred, cuts)
+
+
+def _group_quantiles(scores, groups_cal, groups_test, alpha) -> np.ndarray:
+    """For each test point, the threshold from its own calibration group."""
+    q_by_group = {}
+
+    for group in np.unique(groups_test):
+        group_scores = scores[groups_cal == group]
+
+        if group_scores.size == 0:
+            raise ValueError(
+                f"No calibration points fall in group {group}; "
+                f"use fewer or different thresholds."
+            )
+
+        try:
+            q_by_group[group] = conformal_quantile(group_scores, alpha)
+        except ValueError as error:
+            raise ValueError(f"Group {group}: {error}") from error
+
+    return np.array([q_by_group[group] for group in groups_test])
+
+
+def group_conformal_interval(
+    y_cal, pred_cal, pred_test, thresholds, alpha: float = 0.1
+) -> tuple[np.ndarray, np.ndarray]:
+    """Two-sided intervals with a separate threshold for each prediction group.
+
+    Groups come from the predicted RUL only (for example below 50 cycles
+    and 50 or more), so no true label is needed to place a test engine in
+    its group. Coverage then holds within each group, not only on average,
+    provided calibration and test points in a group are drawn alike. Each
+    group needs enough calibration points for the chosen alpha.
+    """
+    y, pred = _check_pair(y_cal, pred_cal)
+    test = _as_vector(pred_test, "pred_test")
+
+    q = _group_quantiles(
+        np.abs(y - pred),
+        _group_ids(pred, thresholds),
+        _group_ids(test, thresholds),
+        alpha,
+    )
+
+    return np.clip(test - q, 0, None), np.clip(test + q, 0, None)
+
+
+def group_conformal_lower_bound(
+    y_cal, pred_cal, pred_test, thresholds, alpha: float = 0.1
+) -> np.ndarray:
+    """One-sided lower bounds with a separate threshold for each group."""
+    y, pred = _check_pair(y_cal, pred_cal)
+    test = _as_vector(pred_test, "pred_test")
+
+    q = _group_quantiles(
+        pred - y,
+        _group_ids(pred, thresholds),
+        _group_ids(test, thresholds),
+        alpha,
+    )
+
+    return np.clip(test - q, 0, None)

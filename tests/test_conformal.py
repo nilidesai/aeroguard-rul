@@ -3,6 +3,8 @@ import pytest
 
 from src.conformal import (
     conformal_interval,
+    group_conformal_interval,
+    group_conformal_lower_bound,
     conformal_lower_bound,
     conformal_quantile,
     interval_metrics,
@@ -152,3 +154,97 @@ def test_interval_stays_valid_when_a_prediction_is_below_zero():
 
     assert lower[0] == 0.0
     assert upper[0] == 0.0
+
+def make_two_group_calibration():
+    # group 0 (prediction below 50): absolute errors 1..10
+    # group 1 (prediction 50 or more): absolute errors 10, 20, ..., 100
+    pred = np.array([20.0] * 10 + [80.0] * 10)
+    errors = np.array(list(range(1, 11)) + list(range(10, 101, 10)), float)
+    return pred - errors, pred  # truth is below prediction: late errors
+
+
+def test_group_interval_uses_each_groups_own_threshold():
+    y, pred = make_two_group_calibration()
+    lower, upper = group_conformal_interval(
+        y, pred, [30.0, 90.0], thresholds=[50], alpha=0.2
+    )
+
+    # k = ceil(11 * 0.8) = 9: group 0 gives 9, group 1 gives 90
+    assert upper.tolist() == [39.0, 180.0]
+    assert lower.tolist() == [21.0, 0.0]
+
+
+def test_group_threshold_differs_from_the_overall_one():
+    y, pred = make_two_group_calibration()
+    _, overall_upper = conformal_interval(y, pred, [30.0], alpha=0.2)
+    _, group_upper = group_conformal_interval(
+        y, pred, [30.0], thresholds=[50], alpha=0.2
+    )
+
+    assert group_upper[0] < overall_upper[0]
+
+
+def test_group_lower_bound_uses_late_errors_of_its_own_group():
+    y, pred = make_two_group_calibration()
+    lower = group_conformal_lower_bound(
+        y, pred, [30.0, 90.0], thresholds=[50], alpha=0.2
+    )
+
+    assert lower.tolist() == [21.0, 0.0]
+
+
+def test_group_with_no_calibration_points_raises_error():
+    y, pred = make_two_group_calibration()
+
+    # the test prediction of 120 falls in a group with no calibration points
+    with pytest.raises(ValueError, match="No calibration points"):
+        group_conformal_interval(y, pred, [120.0], thresholds=[50, 100])
+
+
+def test_group_with_too_few_calibration_points_raises_error():
+    y, pred = make_two_group_calibration()
+
+    with pytest.raises(ValueError, match="Group 0"):
+        group_conformal_interval(
+            y, pred, [30.0], thresholds=[50], alpha=0.05
+        )
+
+
+def test_thresholds_must_increase():
+    y, pred = make_two_group_calibration()
+
+    with pytest.raises(ValueError, match="strictly increasing"):
+        group_conformal_interval(y, pred, [30.0], thresholds=[50, 40])
+
+
+def simulate_heteroscedastic(n, rng):
+    truth = rng.uniform(5, 125, size=n)
+    # the error grows with the remaining life, as it often does for RUL
+    pred = truth + rng.normal(0, 1, size=n) * (2 + 0.25 * truth)
+    return truth, np.clip(pred, 0, None)
+
+
+def test_group_intervals_cover_each_group_when_one_overall_threshold_does_not():
+    rng = np.random.default_rng(2)
+    y_cal, p_cal = simulate_heteroscedastic(20000, rng)
+    y_test, p_test = simulate_heteroscedastic(40000, rng)
+    low_group = p_test < 50
+    high_group = ~low_group
+
+    lo, hi = conformal_interval(y_cal, p_cal, p_test, alpha=0.1)
+    glo, ghi = group_conformal_interval(
+        y_cal, p_cal, p_test, thresholds=[50], alpha=0.1
+    )
+
+    def coverage(low, high, mask):
+        return interval_metrics(y_test[mask], low[mask], high[mask])["coverage"]
+
+    # one threshold over-covers the low group and under-covers the high one
+    assert coverage(lo, hi, low_group) > 0.93
+    assert coverage(lo, hi, high_group) < 0.88
+    # a threshold per group covers both close to the target
+    assert coverage(glo, ghi, low_group) == pytest.approx(0.90, abs=0.015)
+    assert coverage(glo, ghi, high_group) == pytest.approx(0.90, abs=0.015)
+
+    # and the low-prediction intervals are clearly narrower
+    assert (ghi - glo)[low_group].mean() < 0.8 * (hi - lo)[low_group].mean()
