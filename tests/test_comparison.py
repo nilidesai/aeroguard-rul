@@ -3,8 +3,10 @@ import pandas as pd
 import pytest
 
 from src.comparison import (
+    run_feature_ablation,
     run_window_comparison,
     select_window_per_seed,
+    summarize_ablation,
     summarize_comparison,
 )
 from src.sensor_screening import SENSOR_COLUMNS
@@ -166,3 +168,69 @@ def test_summary_and_selection_validate_input():
     ]
     with pytest.raises(ValueError, match="need both"):
         select_window_per_seed(only_validation)
+
+ABLATION_CONFIGS = {
+    "single cycle": {},
+    "single cycle + age": {"feature_mode": "sensors_age"},
+    "age only": {"feature_mode": "age_only"},
+}
+
+
+def test_ablation_has_a_row_for_every_config_seed_model_and_split():
+    train, test, rul = make_inputs()
+    result = run_feature_ablation(
+        train, test, rul, ABLATION_CONFIGS, seeds=[0, 1]
+    )
+
+    # 2 seeds x 3 configs x 3 models x 4 splits
+    assert len(result) == 72
+    assert set(result["config"]) == set(ABLATION_CONFIGS)
+
+
+def test_ablation_is_reproducible():
+    train, test, rul = make_inputs()
+    first = run_feature_ablation(train, test, rul, ABLATION_CONFIGS, [0])
+    second = run_feature_ablation(train, test, rul, ABLATION_CONFIGS, [0])
+
+    pd.testing.assert_frame_equal(first, second)
+
+
+def test_ablation_summary_reports_mean_and_spread_per_config():
+    train, test, rul = make_inputs()
+    result = run_feature_ablation(
+        train, test, rul, ABLATION_CONFIGS, seeds=[0, 1, 2]
+    )
+    summary = summarize_ablation(result)
+    row = summary[
+        (summary["model"] == "ridge")
+        & (summary["split"] == "test_raw_truth")
+        & (summary["config"] == "age only")
+    ].iloc[0]
+
+    assert row["n_seeds"] == 3
+    expected = result[
+        (result["model"] == "ridge")
+        & (result["split"] == "test_raw_truth")
+        & (result["config"] == "age only")
+    ]["rmse"]
+    assert row["mean_rmse"] == pytest.approx(expected.mean())
+    assert row["std_rmse"] == pytest.approx(expected.std())
+
+
+def test_ablation_validates_input():
+    train, test, rul = make_inputs()
+
+    with pytest.raises(ValueError, match="configs cannot be empty"):
+        run_feature_ablation(train, test, rul, {}, seeds=[0])
+
+    with pytest.raises(ValueError, match="seeds"):
+        run_feature_ablation(train, test, rul, ABLATION_CONFIGS, seeds=[])
+
+    with pytest.raises(ValueError, match="Missing required columns"):
+        summarize_ablation(pd.DataFrame({"seed": [0]}))
+
+    empty = run_feature_ablation(
+        train, test, rul, ABLATION_CONFIGS, seeds=[0]
+    ).iloc[0:0]
+    with pytest.raises(ValueError, match="cannot be empty"):
+        summarize_ablation(empty)

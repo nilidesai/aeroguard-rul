@@ -161,3 +161,68 @@ def select_window_per_seed(results: pd.DataFrame) -> pd.DataFrame:
         .rename(columns={"nasa_score_sum_test": "nasa_test"})
         .reset_index(drop=True)
     )
+
+
+def run_feature_ablation(
+    train_df: pd.DataFrame,
+    test_df: pd.DataFrame,
+    rul_df: pd.DataFrame,
+    configs: dict,
+    seeds,
+    cap: int = 125,
+    normalize_conditions: bool = False,
+) -> pd.DataFrame:
+    """Score the baselines for several named feature setups and split seeds.
+
+    configs maps a name to prepare_data options, for example
+    {"window 100": {"history_window": 100},
+     "age only": {"feature_mode": "age_only"}}.
+    Returns one row per seed, config, model and split.
+    """
+    if not configs:
+        raise ValueError("configs cannot be empty.")
+
+    seeds = _check_seeds(seeds)
+    frames = []
+
+    for seed in seeds:
+        for name, options in configs.items():
+            data = prepare_data(
+                train_df,
+                test_df,
+                rul_df,
+                cap=cap,
+                seed=seed,
+                normalize_conditions=normalize_conditions,
+                **options,
+            )
+            result = evaluate_baselines(data, cap=cap, seed=seed)
+            result.insert(0, "config", name)
+            result.insert(0, "seed", seed)
+            frames.append(result)
+
+    return pd.concat(frames, ignore_index=True)
+
+
+def summarize_ablation(results: pd.DataFrame) -> pd.DataFrame:
+    """Mean and spread of RMSE and NASA score across seeds, per config."""
+    required = {"seed", "config", "model", "split", "rmse", "nasa_score_sum"}
+    missing = required - set(results.columns)
+
+    if missing:
+        raise ValueError(f"Missing required columns: {sorted(missing)}")
+
+    if results.empty:
+        raise ValueError("Results cannot be empty.")
+
+    return (
+        results.groupby(["model", "split", "config"], sort=False)
+        .agg(
+            n_seeds=("seed", "nunique"),
+            mean_rmse=("rmse", "mean"),
+            std_rmse=("rmse", "std"),
+            mean_nasa=("nasa_score_sum", "mean"),
+            std_nasa=("nasa_score_sum", "std"),
+        )
+        .reset_index()
+    )
