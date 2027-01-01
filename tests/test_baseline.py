@@ -252,3 +252,48 @@ def test_truncated_validation_keeps_history_features():
 
     assert "sensor_2_mean5" in data.validation_truncated.columns
     assert np.isfinite(data.validation_truncated[data.features].to_numpy()).all()
+
+def prepare_with(**options):
+    unit_ids = list(range(1, 11))
+    lengths = [60 + 5 * i for i in range(10)]
+    train = make_engines(unit_ids, lengths)
+    test_ids = [1, 2, 3]
+    test = make_engines(
+        test_ids, [60, 70, 80], truncate={1: 30, 2: 40, 3: 50}, seed=1
+    )
+    rul = pd.DataFrame({"unit_number": test_ids, "RUL": [35, 30, 30]})
+
+    return prepare_data(
+        train, test, rul, cap=125, validation_fraction=0.3, seed=7, **options
+    )
+
+
+def test_age_mode_adds_the_cycle_count_as_a_feature():
+    plain = prepare_with()
+    with_age = prepare_with(feature_mode="sensors_age")
+
+    assert with_age.features == plain.features + ["cycle"]
+    assert "cycle" in with_age.test_last.columns
+
+
+def test_age_only_mode_uses_the_cycle_count_and_nothing_else():
+    data = prepare_with(feature_mode="age_only")
+
+    assert data.features == ["cycle"]
+    result = evaluate_baselines(data)
+    assert np.isfinite(result["rmse"]).all()
+
+
+def test_age_can_be_combined_with_history_features():
+    data = prepare_with(feature_mode="sensors_age", history_window=5)
+
+    assert "cycle" in data.features
+    assert "sensor_2_mean5" in data.features
+
+
+def test_feature_mode_validation():
+    with pytest.raises(ValueError, match="feature_mode"):
+        prepare_with(feature_mode="everything")
+
+    with pytest.raises(ValueError, match="age_only"):
+        prepare_with(feature_mode="age_only", history_window=5)

@@ -21,6 +21,9 @@ from src.splits import sample_truncation_points, split_by_engine
 from src.target_engineering import add_rul_targets
 
 
+FEATURE_MODES = {"sensors", "sensors_age", "age_only"}
+
+
 @dataclass
 class PreparedData:
     """Frames and feature list ready for model fitting."""
@@ -43,6 +46,7 @@ def prepare_data(
     history_window: int | None = None,
     validation_cuts: int = 5,
     min_cut_cycle: int = 30,
+    feature_mode: str = "sensors",
 ) -> PreparedData:
     """Build train, validation and last-cycle test frames for one subset.
 
@@ -56,7 +60,21 @@ def prepare_data(
 
     validation_truncated mimics the test set: validation_cuts random cut
     points per validation engine, each scored at its cut cycle only.
+
+    feature_mode picks the model inputs:
+      - "sensors": the varying sensors (plus history features if asked).
+      - "sensors_age": the same, plus the engine's current cycle count.
+      - "age_only": the cycle count alone, with no sensors at all. This
+        shows how much of the accuracy is explained by age by itself.
     """
+    if feature_mode not in FEATURE_MODES:
+        raise ValueError(
+            f"feature_mode must be one of {sorted(FEATURE_MODES)}."
+        )
+
+    if feature_mode == "age_only" and history_window is not None:
+        raise ValueError("history_window cannot be used with age_only.")
+
     labeled = add_rul_targets(train_df, cap=cap)
     fit_df, validation_df = split_by_engine(
         labeled, validation_fraction=validation_fraction, seed=seed
@@ -83,6 +101,11 @@ def prepare_data(
             for sensor in sensors
             for kind in ("mean", "delta")
         ]
+
+    if feature_mode == "sensors_age":
+        features = features + ["cycle"]
+    elif feature_mode == "age_only":
+        features = ["cycle"]
 
     test_last = attach_test_rul(last_cycle_rows(test_full), rul_df, cap=cap)
     validation_truncated = sample_truncation_points(
