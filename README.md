@@ -7,7 +7,7 @@
  
 AeroGuard RUL is a machine learning project on NASA's C-MAPSS turbofan degradation data. The goal is to predict an engine's Remaining Useful Life (RUL) and attach calibrated uncertainty to each prediction, so that maintenance decisions can be based on risk rather than a single number.
  
-> **Status: early stage.** The data pipeline, validation, target analysis, operating-condition normalization and sensor screening are done and tested. Baseline models with history features are scored on FD001 (see [Findings](#5-first-baseline-results-on-fd001) and section 7), with conformal prediction intervals in section 8. Quantile regression, a maintenance simulation and the other subsets are next (see the [Roadmap](#roadmap)).
+> **Status: early stage.** The data pipeline, validation, target analysis, operating-condition normalization and sensor screening are done and tested. Baseline models with history features are scored on FD001 (see [Findings](#5-first-baseline-results-on-fd001) and section 7), with conformal prediction intervals in section 8 and a maintenance simulation in section 9. Quantile regression and the other subsets are next (see the [Roadmap](#roadmap)).
  
 ## Why this project
  
@@ -25,7 +25,8 @@ A point estimate such as "this engine has 40 cycles left" is hard to act on. Mai
 - **Rolling history features**: a trailing mean and a trailing change per sensor, computed per engine from past cycles only, tested against future leakage.
 - **Test-like validation and multi-seed comparison**: validation rows are cut at random cycles like the test set, and settings are compared across five splits.
 - **Conformal prediction intervals**: two-sided intervals and one-sided lower bounds for the baselines, with coverage checked on the test engines over five calibration splits, and a per-group version that narrows intervals near failure.
-- **179 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
+- **Maintenance simulation**: compares planned-maintenance policies (a constant time, the raw prediction, and conformal lower bounds) by failure rate and wasted life.
+- **189 automated tests**, none of which need the dataset, run on every push through GitHub Actions.
  
 ## Findings so far
  
@@ -189,6 +190,44 @@ One threshold applied to every engine over-covers engines close to failure and u
 
 Limits: the guarantee is an average over engines, not a statement about any one engine. The calibration set is 100 rows from only 20 engines, and rows from one engine are correlated, so the threshold is noisy. All coverage figures come from one fixed test set of 100 engines, where a difference of three points is within sampling noise. Only two groups are used, because each group needs enough calibration points: at the 95% level one ridge split was skipped because a group had 18 points and 19 are needed. Finer groups would need a larger calibration set. The five splits share the same 100 test engines. Results are in `assets/conformal_*_FD001_window100_capped.csv`.
 
+### 9. What the intervals change in a maintenance decision
+
+To see what an interval is worth, each test engine is given a planned maintenance time. If that time is later than the engine's true remaining life, it fails first. Otherwise it is serviced at the planned time and the life left over is wasted. Four ways of choosing the time are compared, all scored against capped RUL and averaged over the same five calibration splits:
+
+- **Constant time (no model):** one time for every engine, taken from the calibration engines' lifetimes.
+- **Prediction as is:** maintenance at the predicted RUL.
+- **Lower bound:** maintenance at the conformal lower bound, which is a time the engine should outlast with the chosen confidence.
+- **Grouped lower bound:** the same, with a separate threshold for engines predicted below and above 50 cycles.
+
+With an accepted failure rate of 10% for the calibrated policies (100 test engines):
+
+| Policy | Failure rate | Wasted cycles per engine |
+|---|---:|---:|
+| Constant time (no model) | 0.10 | 59.3 |
+| Prediction as is, ridge | 0.49 | 6.0 |
+| Prediction as is, boosting | 0.42 | 6.5 |
+| Lower bound, ridge | 0.04 | 24.6 |
+| Lower bound, boosting | 0.07 | 20.4 |
+| Grouped lower bound, ridge | 0.06 | 25.8 |
+| Grouped lower bound, boosting | 0.07 | 21.3 |
+
+- **The model buys back most of the wasted life.** At about the same failure rate, a lower bound from boosting wastes 20.4 cycles per engine against 59.3 for a constant time, a cut of about two thirds. At the 20% and 5% levels the cuts are 69% and 59%.
+- **Using the prediction directly is not safe.** About half of predictions are late, so planning at the predicted time means around 42% to 49% of engines fail first.
+- **The failure rate can be chosen, and it comes out at or below the target.** Boosting's lower bound gives failure rates of 0.16, 0.07 and 0.02 for accepted rates of 0.20, 0.10 and 0.05, and ridge gives 0.14, 0.04 and 0.02. The constant time is slightly over at 0.20 (0.23).
+- **Grouping does not help this decision.** It narrowed intervals near failure, but the total wasted life is dominated by the many engines that are far from failure, and grouping gives those a slightly larger threshold. This explanation is likely but has not been checked by splitting the waste by group.
+
+The best accepted failure rate depends on what a failure costs. Cost per engine is the failure rate times the failure cost plus the wasted cycles. The failure costs below are assumptions, in cycles of unused life, and the best level was picked in hindsight on these test engines, so a real choice would cost slightly more:
+
+| Assumed failure cost | Prediction as is (boosting) | Constant time, best level | Lower bound, boosting, best level | Lower bound, ridge, best level |
+|---|---:|---:|---:|---:|
+| 50 cycles | 27.7 | 58.3 | 22.3 (0.20) | 25.3 (0.20) |
+| 100 cycles | 48.9 | 68.1 | 27.6 (0.10) | 28.2 (0.10) |
+| 200 cycles | 91.3 | 69.9 | 32.0 (0.05) | 31.8 (0.10) |
+
+As failures become more expensive, the best policy moves to a stricter level, and the gap to using the prediction directly widens from 5 to 59 cycles per engine.
+
+Limits: this is a one-shot decision for each engine at its last observed cycle, with no updating as more data arrives. The constant-time baseline is deliberately simple. A schedule based on an engine's age in cycles would be a stronger baseline and has not been tested. The failure costs are illustrative, the test set is 100 engines, and failure rates have a spread of 1 to 7 points across splits. The grouped ridge policy at the 5% level ran on four of the five splits, because one split had too few calibration points in a group. Results are in `assets/maintenance_*_FD001_window100.csv`.
+
 ## Dataset
  
 **NASA C-MAPSS Turbofan Engine Degradation Simulation** (Saxena, Goebel, Simon and Eklund, "Damage Propagation Modeling for Aircraft Engine Run-to-Failure Simulation", PHM 2008), available from NASA's Prognostics Center of Excellence data repository.
@@ -218,7 +257,7 @@ The data is not included in this repository. Download it and extract the files i
 - [ ] Baselines on FD002 to FD004 (the per-condition scaler is already built)
 - [ ] Quantile regression intervals
 - [x] Conformal prediction intervals (split conformal, FD001)
-- [ ] Maintenance policy simulation
+- [x] Maintenance policy simulation (FD001)
  
 **Planned evaluation:** RMSE, the NASA asymmetric score, prediction interval coverage and mean interval width.
  
@@ -238,7 +277,8 @@ aeroguard-rul/
 │   ├── train_baseline.py
 │   ├── analyze_baseline_errors.py
 │   ├── compare_windows.py
-│   └── run_conformal.py
+│   ├── run_conformal.py
+│   └── simulate_maintenance.py
 ├── src/
 │   ├── data_loader.py         # Loading and validation
 │   ├── target_engineering.py  # RUL target construction
@@ -252,6 +292,7 @@ aeroguard-rul/
 │   ├── error_analysis.py      # Error direction and worst-engine analysis
 │   ├── comparison.py          # Multi-seed comparison of history windows
 │   ├── conformal.py           # Conformal intervals and coverage metrics
+│   ├── maintenance.py         # Planned-maintenance policy scoring
 │   └── baseline.py            # Baseline models and evaluation
 ├── tests/
 ├── pyproject.toml
@@ -282,6 +323,7 @@ python scripts/train_baseline.py              # add --subset FD002 or --history-
 python scripts/analyze_baseline_errors.py     # add --history-window 100
 python scripts/compare_windows.py
 python scripts/run_conformal.py               # prediction intervals
+python scripts/simulate_maintenance.py        # maintenance policies
 ```
  
 ## License
